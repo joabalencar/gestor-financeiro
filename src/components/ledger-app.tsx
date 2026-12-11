@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { AccumulatedBalance } from "@/components/accumulated-balance";
 import { CategoryPanel } from "@/components/category-panel";
 import { EntryForm, type EntryDraft } from "@/components/entry-form";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ import { formatBrl } from "@/lib/money";
 import { currentMonthKey, formatMonthLabel, shiftMonth, shortMonth } from "@/lib/months";
 
 type Filter = "all" | "income" | "expense";
+type Mode = "month" | "balance";
 
 export function LedgerApp() {
   const [month, setMonth] = useState(currentMonthKey);
@@ -24,6 +26,7 @@ export function LedgerApp() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
+  const [mode, setMode] = useState<Mode>("month");
   const [pending, setPending] = useState(false);
   const [editing, setEditing] = useState<EntryRow | null>(null);
   const [removing, setRemoving] = useState<EntryRow | null>(null);
@@ -48,7 +51,7 @@ export function LedgerApp() {
         if (ignore || (reason instanceof DOMException && reason.name === "AbortError")) return;
         const message =
           reason instanceof Error && reason.message === "auth"
-            ? "Entre com a sua conta para ver o livro-caixa."
+            ? "Entre com a sua conta para ver o gestor financeiro."
             : "Não foi possível abrir o mês. Tente de novo.";
         setError(message);
       });
@@ -154,7 +157,7 @@ export function LedgerApp() {
   if (!view && error) {
     return (
       <main className="mx-auto flex min-h-full w-full max-w-lg flex-col justify-center gap-4 px-4 py-16">
-        <h1 className="font-serif text-4xl">Livro-caixa</h1>
+        <h1 className="font-serif text-4xl">Gestor Financeiro Pessoal</h1>
         <p className="text-muted-foreground">{error}</p>
         <Button type="button" className="w-fit" onClick={reload}>
           Tentar de novo
@@ -171,6 +174,8 @@ export function LedgerApp() {
       notice={error}
       month={month}
       filter={filter}
+      mode={mode}
+      onMode={setMode}
       pending={pending}
       editing={editing}
       removing={removing}
@@ -195,11 +200,13 @@ function Book({
   notice,
   month,
   filter,
+  mode,
   pending,
   editing,
   removing,
   onMonth,
   onFilter,
+  onMode,
   onCreate,
   onEdit,
   onAskEdit,
@@ -215,11 +222,13 @@ function Book({
   notice: string | null;
   month: string;
   filter: Filter;
+  mode: Mode;
   pending: boolean;
   editing: EntryRow | null;
   removing: EntryRow | null;
   onMonth: (month: string) => void;
   onFilter: (filter: Filter) => void;
+  onMode: (mode: Mode) => void;
   onCreate: (input: EntryInput) => void;
   onEdit: (input: EntryInput) => void;
   onAskEdit: (entry: EntryRow) => void;
@@ -241,11 +250,11 @@ function Book({
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8" aria-busy={updating}>
       <header className="flex flex-col gap-4 border-y-2 border-foreground/80 py-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs tracking-[0.22em] text-muted-foreground uppercase">Gestão do mês</p>
-          <h1 className="font-serif text-4xl tracking-tight sm:text-5xl">Livro-caixa</h1>
+          <p className="text-xs tracking-[0.22em] text-muted-foreground uppercase">Conta do mês</p>
+          <h1 className="font-serif text-4xl tracking-tight sm:text-5xl">Gestor Financeiro Pessoal</h1>
           <p className="mt-1 max-w-xl text-sm text-muted-foreground">
-            Anote o que entrou e o que saiu. O saldo do mês e o acumulado ficam no topo.
-            {view.viewerName ? ` Livro de ${view.viewerName}.` : ""}
+            Anote o que entrou e o que saiu. O saldo do mês fica na planilha, e o que sobra vai formando o saldo acumulado.
+            {view.viewerName ? ` Conta de ${view.viewerName}.` : ""}
             {view.simulated ? " Esta prévia usa um usuário de exemplo, só neste computador." : ""}
           </p>
         </div>
@@ -260,6 +269,15 @@ function Book({
         </div>
       </header>
 
+      <div className="flex flex-wrap gap-2" role="group" aria-label="O que ver">
+        <Button type="button" variant={mode === "month" ? "default" : "outline"} aria-pressed={mode === "month"} onClick={() => onMode("month")}>
+          Planilha do mês
+        </Button>
+        <Button type="button" variant={mode === "balance" ? "default" : "outline"} aria-pressed={mode === "balance"} onClick={() => onMode("balance")}>
+          Saldo acumulado
+        </Button>
+      </div>
+
       {notice ? <p className="text-sm text-expense">{notice}</p> : null}
       {view.hasSamples ? (
         <div className="flex flex-col gap-3 rounded-2xl border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -272,17 +290,24 @@ function Book({
         </div>
       ) : null}
 
+      {mode === "balance" ? <AccumulatedBalance history={view.history ?? []} month={month} /> : null}
+
+      {mode === "month" ? (
+      <>
       <section className="grid gap-3" aria-label="Resumo do mês">
         <p className="text-base text-foreground">{totals.sentence}</p>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Stat label="Entrou" value={formatBrl(totals.income)} tone="income" />
           <Stat label="Saiu" value={formatBrl(totals.expense)} tone="expense" />
           <Stat label="Saldo do mês" value={formatBrl(totals.net)} tone={totals.net < 0 ? "expense" : "income"} />
+          <button type="button" onClick={() => onMode("balance")} className="rounded-2xl border border-border bg-card px-4 py-3 text-left outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50">
+            <p className="text-xs tracking-wide text-muted-foreground uppercase">Saldo acumulado</p>
+            <p className={`mt-1 font-serif text-3xl tabular-nums ${totals.accumulated < 0 ? "text-expense" : "text-income"}`}>{formatBrl(totals.accumulated)}</p>
+          </button>
         </div>
         <div>
-          <div className="mb-1 flex justify-between text-xs text-muted-foreground">
+          <div className="mb-1 text-xs text-muted-foreground">
             <span>{totals.ratioLabel}</span>
-            <span>Acumulado até aqui: {formatBrl(totals.accumulated)}</span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
             <div className="h-full bg-expense" style={{ width: `${totals.bar}%` }} />
@@ -412,6 +437,8 @@ function Book({
         </section>
         <CategoryPanel view={view} pending={pending} onSaveBudget={onBudget} />
       </div>
+      </>
+      ) : null}
 
       <Dialog open={editing != null} onOpenChange={(open) => { if (!open) onCloseEdit(); }}>
         <DialogContent className="sm:max-w-md">
@@ -506,7 +533,7 @@ function RowActions({
 function LedgerSkeleton() {
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-8" aria-busy="true" aria-live="polite">
-      <p className="font-serif text-4xl">Livro-caixa</p>
+      <p className="font-serif text-4xl">Gestor Financeiro Pessoal</p>
       <p className="text-sm text-muted-foreground">Abrindo o mês…</p>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="h-24 rounded-2xl bg-muted" />
@@ -573,7 +600,7 @@ function downloadCsv(view: MonthView) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `livro-caixa-${view.month}.csv`;
+  link.download = `gestor-financeiro-${view.month}.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }

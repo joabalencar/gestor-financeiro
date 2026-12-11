@@ -42,6 +42,16 @@ export function monthBounds(month: string): { start: string; end: string; yearSt
   };
 }
 
+export function monthsBetween(start: string, end: string): string[] {
+  const months: string[] = [];
+  let cursor = start;
+  while (cursor <= end && months.length < 240) {
+    months.push(cursor);
+    cursor = shiftMonth(cursor, 1);
+  }
+  return months;
+}
+
 export function shortMonth(month: string): string {
   const index = Number(month.slice(5, 7)) - 1;
   return ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"][index] ?? "";

@@ -1,5 +1,5 @@
 import { isPublishedApp, sql } from "@/lib/db";
-import { currentMonthKey, isMonthKey, monthBounds, shiftMonth } from "@/lib/months";
+import { currentMonthKey, isMonthKey, monthBounds, monthsBetween, shiftMonth } from "@/lib/months";
 
 const MAX_CENTS = 100_000_000_000;
 const MAX_PER_MONTH = 2_000;
@@ -23,8 +23,17 @@ export type MonthView = {
   entries: EntryRow[];
   budgets: { category: string; limitCents: number; sample: boolean }[];
   year: { month: string; incomeCents: number; expenseCents: number }[];
+  history: HistoryPoint[];
   carriedCents: number;
   hasSamples: boolean;
+};
+
+export type HistoryPoint = {
+  month: string;
+  incomeCents: number;
+  expenseCents: number;
+  resultCents: number;
+  balanceCents: number;
 };
 
 type Scope = { owner: string; stage: string; name: string; simulated: boolean };
@@ -78,7 +87,7 @@ function isRealDate(value: string): boolean {
 export async function loadMonth(scope: Scope, month: string): Promise<MonthView> {
   if (!isPublishedApp()) await ensureSamples(scope);
   const bounds = monthBounds(month);
-  const [entries, budgets, yearRows, carriedRows, sampleRows] = await Promise.all([
+  const [entries, budgets, yearRows, historyRows, carriedRows, sampleRows] = await Promise.all([
     sql<EntryRow>(
       `select id, kind, description, category, amount_cents as "amountCents", occurred_on::text as "occurredOn", sample
        from entries
@@ -101,6 +110,16 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
        where owner = $1 and stage = $2 and occurred_on >= $3::date and occurred_on < $4::date
        group by 1`,
       [scope.owner, scope.stage, bounds.yearStart, bounds.yearEnd],
+    ),
+    sql<{ month: string; incomeCents: number; expenseCents: number }>(
+      `select to_char(occurred_on, 'YYYY-MM') as month,
+              coalesce(sum(amount_cents) filter (where kind = 'income'), 0)::int as "incomeCents",
+              coalesce(sum(amount_cents) filter (where kind = 'expense'), 0)::int as "expenseCents"
+       from entries
+       where owner = $1 and stage = $2 and occurred_on < $3::date
+       group by 1
+       order by 1`,
+      [scope.owner, scope.stage, bounds.end],
     ),
     sql<{ balance: number }>(
       `select coalesce(sum(case when kind = 'income' then amount_cents else -amount_cents end), 0)::int as balance
@@ -139,9 +158,38 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
       sample: Boolean(budget.sample),
     })),
     year,
+    history: buildHistory(historyRows, month),
     carriedCents: Number(carriedRows[0]?.balance ?? 0),
     hasSamples: sampleRows.some((row) => Number(row.n) > 0),
   };
+}
+
+function buildHistory(
+  rows: { month: string; incomeCents: number; expenseCents: number }[],
+  through: string,
+): HistoryPoint[] {
+  const present = rows
+    .map((row) => ({
+      month: String(row.month),
+      incomeCents: Number(row.incomeCents),
+      expenseCents: Number(row.expenseCents),
+    }))
+    .filter((row) => row.month <= through)
+    .sort((a, b) => a.month.localeCompare(b.month));
+  if (present.length === 0) return [];
+  const first = present[0].month;
+  const span = monthsBetween(first, through);
+  const keys = span.length <= 36 ? span : present.map((row) => row.month);
+  const byMonth = new Map(present.map((row) => [row.month, row]));
+  let balance = 0;
+  return keys.map((key) => {
+    const row = byMonth.get(key);
+    const incomeCents = row?.incomeCents ?? 0;
+    const expenseCents = row?.expenseCents ?? 0;
+    const resultCents = incomeCents - expenseCents;
+    balance += resultCents;
+    return { month: key, incomeCents, expenseCents, resultCents, balanceCents: balance };
+  });
 }
 
 function normalizeEntry(entry: EntryRow): EntryRow {

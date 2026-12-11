@@ -14,8 +14,8 @@ const display = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "Livro-caixa",
-  description: "Anote o que entrou e o que saiu no mês e veja o saldo.",
+  title: "Gestor Financeiro Pessoal",
+  description: "Anote o que entrou e o que saiu no mês e acompanhe o saldo acumulado.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
