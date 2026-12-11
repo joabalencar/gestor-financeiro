@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import {
   ArrowDownUp,
   ChevronDown,
@@ -620,6 +620,7 @@ function TopBar({ viewer, simulated }: { viewer?: string; simulated?: boolean })
             <p className="hidden text-xs text-slate-400 sm:block">Controle de receitas, despesas e reserva</p>
           </div>
         </div>
+        <InstallButton />
         {viewer ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-slate-300">
             {simulated ? <span className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-300 uppercase">Prévia</span> : null}
@@ -630,6 +631,79 @@ function TopBar({ viewer, simulated }: { viewer?: string; simulated?: boolean })
       </div>
     </header>
   );
+}
+
+function InstallButton() {
+  const [ready, setReady] = useState<Event | null>(null);
+  const [help, setHelp] = useState<"ios" | "android" | null>(null);
+  const standalone = useSyncExternalStore(subscribeStandalone, standaloneNow, () => false);
+
+  useEffect(() => {
+    const onPrompt = (event: Event) => {
+      event.preventDefault();
+      setReady(event);
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+  }, []);
+
+  if (standalone) return null;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="rounded-md border border-white/20 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10"
+        onClick={() => {
+          if (ready && "prompt" in ready) {
+            void (ready as Event & { prompt: () => Promise<void> }).prompt();
+            return;
+          }
+          const apple = /iphone|ipad|ipod/i.test(navigator.userAgent);
+          setHelp(apple ? "ios" : "android");
+        }}
+      >
+        Instalar
+      </button>
+      <Dialog open={help != null} onOpenChange={(open) => { if (!open) setHelp(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Instalar no celular</DialogTitle>
+            <DialogDescription>
+              {help === "ios"
+                ? "No iPhone o Chrome e o Safari não mostram “Instalar app”. Use o botão de compartilhar."
+                : "Abra este site no Chrome do celular, fora da página da Vercel. O menu do navegador é que instala o app."}
+            </DialogDescription>
+          </DialogHeader>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-slate-700">
+            {help === "ios" ? (
+              <>
+                <li>Toque no botão Compartilhar (quadrado com a seta).</li>
+                <li>Role e toque em Adicionar à Tela de Início.</li>
+                <li>Confirme. O ícone Gestor fica na tela inicial.</li>
+              </>
+            ) : (
+              <>
+                <li>Toque nos três pontos do Chrome.</li>
+                <li>Toque em Instalar app ou Adicionar à tela inicial.</li>
+                <li>Confirme. O ícone Gestor fica na tela inicial.</li>
+              </>
+            )}
+          </ol>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function standaloneNow(): boolean {
+  return window.matchMedia("(display-mode: standalone)").matches;
+}
+
+function subscribeStandalone(onChange: () => void): () => void {
+  const media = window.matchMedia("(display-mode: standalone)");
+  media.addEventListener("change", onChange);
+  return () => media.removeEventListener("change", onChange);
 }
 
 function CardHeader({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
