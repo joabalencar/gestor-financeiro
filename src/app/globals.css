@@ -8,9 +8,9 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-body);
-  --font-mono: var(--font-geist-mono);
-  --font-serif: var(--font-display);
-  --font-heading: var(--font-display);
+  --font-mono: var(--font-jetbrains);
+  --font-serif: var(--font-body);
+  --font-heading: var(--font-body);
   --color-income: var(--income);
   --color-expense: var(--expense);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -52,7 +52,7 @@
 }
 
 :root {
-  --background: oklch(0.962 0.014 88);
+  --background: oklch(0.984 0.003 247.858);
   --foreground: oklch(0.25 0.02 65);
   --card: oklch(0.988 0.008 90);
   --card-foreground: oklch(0.25 0.02 65);

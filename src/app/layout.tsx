@@ -1,26 +1,26 @@
 import type { Metadata } from "next";
-import { Fraunces, Source_Sans_3 } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import { Providers } from "@/components/providers";
 import "./globals.css";
 
-const body = Source_Sans_3({
+const body = Inter({
   subsets: ["latin"],
   variable: "--font-body",
 });
 
-const display = Fraunces({
+const mono = JetBrains_Mono({
   subsets: ["latin"],
-  variable: "--font-display",
+  variable: "--font-jetbrains",
 });
 
 export const metadata: Metadata = {
   title: "Gestor Financeiro Pessoal",
-  description: "Anote o que entrou e o que saiu no mês e acompanhe o saldo acumulado.",
+  description: "Controle mensal de entradas e saídas, com saldo positivo acumulado de um mês para o outro.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="pt-BR" className={`${body.variable} ${display.variable} h-full antialiased`}>
+    <html lang="pt-BR" className={`${body.variable} ${mono.variable} h-full antialiased`}>
       <body className="min-h-full bg-background text-foreground">
         <Providers>{children}</Providers>
       </body>

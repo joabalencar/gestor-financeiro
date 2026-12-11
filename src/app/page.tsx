@@ -1,5 +1,5 @@
-import { LedgerApp } from "@/components/ledger-app";
+import { FinanceApp } from "@/components/finance-app";
 
 export default function Home() {
-  return <LedgerApp />;
+  return <FinanceApp />;
 }
