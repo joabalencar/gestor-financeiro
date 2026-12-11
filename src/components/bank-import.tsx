@@ -199,7 +199,7 @@ export function BankImport({
                             />
                           </td>
                           <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">{row.occurredOn.split("-").reverse().join("/")}</td>
-                          <td className="max-w-48 truncate px-2 py-1.5">{row.description}</td>
+                          <td className="px-2 py-1.5 break-words">{row.description}</td>
                           <td className={`px-2 py-1.5 text-right whitespace-nowrap tabular-nums ${row.kind === "expense" ? "text-red-700" : "text-emerald-700"}`}>
                             {row.kind === "expense" ? "−" : "+"}
                             {formatBrl(row.amountCents)}

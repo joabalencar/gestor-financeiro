@@ -83,13 +83,13 @@ function parseOfx(text: string): ParsedMovement[] {
   const rows: ParsedMovement[] = [];
   for (const block of text.split(/<STMTTRN>/i).slice(1)) {
     const body = block.split(/<\/STMTTRN>/i)[0] ?? block;
-    const signed = parseSignedCents(tag(body, "TRNAMT"));
+    const amount = parseSignedCents(tag(body, "TRNAMT"));
     const occurredOn = parseDate(tag(body, "DTPOSTED"));
-    if (signed == null || !occurredOn) continue;
-    const description = tag(body, "MEMO") || tag(body, "NAME") || "Lançamento bancário";
+    if (amount == null || !occurredOn) continue;
+    const signed = applyTransactionType(amount, tag(body, "TRNTYPE"));
     const row = movementFromParts({
       occurredOn,
-      description,
+      description: ofxDescription(body),
       signedCents: signed,
       fitId: tag(body, "FITID"),
     });
@@ -98,50 +98,132 @@ function parseOfx(text: string): ParsedMovement[] {
   return rows;
 }
 
+function ofxDescription(body: string): string {
+  const candidates = [tag(body, "MEMO"), tag(body, "NAME"), tag(body, "PAYEE")].filter((value) => value.length > 0);
+  const words = candidates.filter((value) => hasWords(value));
+  if (words.length > 1) return words.join(" — ");
+  if (words.length === 1) return words[0];
+  return candidates[0] ?? "Lançamento bancário";
+}
+
+function applyTransactionType(amount: number, rawType: string): number {
+  const type = rawType.toUpperCase();
+  if (/DEBIT|PAYMENT|FEE|SRVCHG|CHECK|ATM|POS|DIRECTDEBIT|REPEATPMT/.test(type)) return -Math.abs(amount);
+  if (/CREDIT|DEP|INT|DIV|DIRECTDEP/.test(type)) return Math.abs(amount);
+  return amount;
+}
+
 function parseCsv(text: string): ParsedMovement[] {
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length > 0);
   if (lines.length === 0) return [];
-  const sep = lines[0].split(";").length > lines[0].split(",").length ? ";" : ",";
-  const table = lines.map((line) => splitCsvLine(line, sep));
-  const header = table[0].map(fold);
-  const hasHeader = header.some((cell) => /data|date|descr|histor|valor|amount|debito|credito/.test(cell));
-  const dateIdx = hasHeader ? header.findIndex((cell) => /^(data|date)$/.test(cell) || cell.startsWith("data")) : 0;
-  const descIdx = hasHeader
-    ? header.findIndex((cell) => /descr|histor|titulo|memo|estabelecimento|lancamento/.test(cell))
-    : 1;
-  const debitIdx = hasHeader ? header.findIndex((cell) => /debito|saida/.test(cell)) : -1;
-  const creditIdx = hasHeader ? header.findIndex((cell) => /^credito$|entrada/.test(cell)) : -1;
-  const amountIdx = hasHeader
-    ? header.findIndex((cell) => /valor|amount/.test(cell) && !cell.includes("saldo"))
-    : -1;
-  const body = hasHeader ? table.slice(1) : table;
+  const sep = detectSeparator(lines);
+  const table = lines.map((line) => rejoinDecimals(splitCsvLine(line, sep), sep));
+  const headerAt = table.findIndex((cells) => cells.some((cell) => /data|date|descr|histor|valor|amount|debito|credito/.test(fold(cell))));
+  const header = headerAt >= 0 ? table[headerAt].map(fold) : [];
+  const dateIdx = header.findIndex((cell) => cell.startsWith("data") || cell === "date");
+  const debitIdx = header.findIndex((cell) => /debito|saida/.test(cell));
+  const creditIdx = header.findIndex((cell) => /^credito$|entrada/.test(cell));
+  const amountIdx = header.findIndex((cell) => /valor|amount/.test(cell) && !cell.includes("saldo"));
+  const balanceIdx = header.findIndex((cell) => cell.includes("saldo"));
+  const body = headerAt >= 0 ? table.slice(headerAt + 1) : table;
   const rows: ParsedMovement[] = [];
   for (const cells of body) {
-    const occurredOn = parseDate(cells[dateIdx] ?? "");
+    const occurredOn = dateIdx >= 0 ? parseDate(cells[dateIdx] ?? "") : firstDate(cells);
     if (!occurredOn) continue;
-    const description = cells[descIdx] ?? cells.find((cell) => /[a-zA-ZÀ-ÿ]{3,}/.test(cell)) ?? "";
-    if (/^saldo\b/i.test(fold(description))) continue;
-    const signed = signedFromCells(cells, { debitIdx, creditIdx, amountIdx });
+    const signed = signedFromCells(cells, { debitIdx, creditIdx, amountIdx, balanceIdx });
     if (signed == null) continue;
+    const description = bestDescription(cells, { dateIdx, debitIdx, creditIdx, amountIdx, balanceIdx });
+    if (!description || /^saldo\b/i.test(fold(description))) continue;
     const row = movementFromParts({ occurredOn, description, signedCents: signed });
     if (row) rows.push(row);
   }
   return rows;
 }
 
-function signedFromCells(cells: string[], index: { debitIdx: number; creditIdx: number; amountIdx: number }): number | null {
+function detectSeparator(lines: string[]): string {
+  const sample = lines.slice(0, 40);
+  let best = ",";
+  let bestScore = -1;
+  for (const sep of [";", ",", "\t"]) {
+    const counts = sample.map((line) => splitCsvLine(line, sep).length).filter((count) => count > 1);
+    if (counts.length === 0) continue;
+    const frequent = counts.sort((a, b) => a - b)[Math.floor(counts.length / 2)];
+    const stable = counts.filter((count) => count === frequent).length;
+    const score = stable * 10 + frequent;
+    if (score > bestScore) {
+      best = sep;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function rejoinDecimals(cells: string[], sep: string): string[] {
+  if (sep !== ",") return cells;
+  const joined: string[] = [];
+  for (let index = 0; index < cells.length; index += 1) {
+    const next = cells[index + 1];
+    const current = cells[index].replace(/R\$/gi, "").trim();
+    if (next && /^\d{2}$/.test(next) && /^[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)$/.test(current)) {
+      joined.push(`${cells[index]},${next}`);
+      index += 1;
+    } else joined.push(cells[index]);
+  }
+  return joined;
+}
+
+function firstDate(cells: string[]): string | null {
+  for (const cell of cells) {
+    const parsed = parseDate(cell);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+function bestDescription(
+  cells: string[],
+  used: { dateIdx: number; debitIdx: number; creditIdx: number; amountIdx: number; balanceIdx: number },
+): string {
+  const skip = new Set([used.dateIdx, used.debitIdx, used.creditIdx, used.amountIdx, used.balanceIdx].filter((index) => index >= 0));
+  const open = cells.filter((cell, index) => !skip.has(index) && cell.trim().length > 0 && parseDate(cell) == null);
+  const words = open.filter((cell) => hasWords(cell));
+  const pool = words.length > 0 ? words : open.filter((cell) => parseSignedCents(cell) == null);
+  return pool.sort((left, right) => letterCount(right) - letterCount(left) || right.length - left.length)[0] ?? "";
+}
+
+function signedFromCells(
+  cells: string[],
+  index: { debitIdx: number; creditIdx: number; amountIdx: number; balanceIdx: number },
+): number | null {
+  let signed: number | null = null;
   if (index.debitIdx >= 0 || index.creditIdx >= 0) {
     const debit = index.debitIdx >= 0 ? parseSignedCents(cells[index.debitIdx] ?? "") : null;
     const credit = index.creditIdx >= 0 ? parseSignedCents(cells[index.creditIdx] ?? "") : null;
-    if (credit != null && Math.abs(credit) > 0 && (debit == null || Math.abs(debit) === 0)) return Math.abs(credit);
-    if (debit != null && Math.abs(debit) > 0) return -Math.abs(debit);
+    if (credit != null && Math.abs(credit) > 0 && (debit == null || Math.abs(debit) === 0)) signed = Math.abs(credit);
+    else if (debit != null && Math.abs(debit) > 0) signed = -Math.abs(debit);
+  } else if (index.amountIdx >= 0) signed = parseSignedCents(cells[index.amountIdx] ?? "");
+  else {
+    const amounts: number[] = [];
+    cells.forEach((cell, cellIndex) => {
+      if (cellIndex === index.balanceIdx) return;
+      const value = parseSignedCents(cell);
+      if (value != null) amounts.push(value);
+    });
+    if (amounts.length > 1) amounts.pop();
+    signed = amounts.length > 0 ? amounts[amounts.length - 1] : null;
   }
-  if (index.amountIdx >= 0) return parseSignedCents(cells[index.amountIdx] ?? "");
-  for (let cursor = cells.length - 1; cursor >= 0; cursor -= 1) {
-    const signed = parseSignedCents(cells[cursor] ?? "");
-    if (signed != null) return signed;
-  }
-  return null;
+  const nature = cells.map(fold).find((cell) => /^(d|c|debito|credito)$/.test(cell));
+  if (signed != null && nature && /^d/.test(nature)) return -Math.abs(signed);
+  if (signed != null && nature && /^c/.test(nature)) return Math.abs(signed);
+  return signed;
+}
+
+function hasWords(value: string): boolean {
+  return /[A-Za-zÀ-ÿ]{3,}/.test(value);
+}
+
+function letterCount(value: string): number {
+  return value.match(/[A-Za-zÀ-ÿ]/g)?.length ?? 0;
 }
 
 function tag(block: string, name: string): string {
@@ -202,11 +284,11 @@ export function parseSignedCents(raw: string): number | null {
 }
 
 export function parseDate(raw: string): string | null {
-  const text = raw.trim();
-  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  const brazilian = text.match(/^(\d{2})[/\-.](\d{2})[/\-.](\d{4})/);
+  const text = raw.trim().replace(/^"+|"+$/g, "");
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/);
+  const brazilian = text.match(/^(\d{2})[/\-.](\d{2})[/\-.](\d{4})(?:\s+\d{2}:\d{2}(?::\d{2})?)?$/);
   const shortYear = text.match(/^(\d{2})[/\-.](\d{2})[/\-.](\d{2})$/);
-  const compact = text.match(/^(\d{4})(\d{2})(\d{2})/);
+  const compact = text.match(/^(\d{4})(\d{2})(\d{2})(?:\d{0,6})?(?:\[[^\]]+\])?$/);
   let year = 0;
   let month = 0;
   let day = 0;

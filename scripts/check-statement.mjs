@@ -37,4 +37,26 @@ if (csvRows.rows[0].kind !== "expense" || csvRows.rows[0].category !== "Transpor
 if (csvRows.rows[1].kind !== "income" || csvRows.rows[1].amountCents !== 150000) {
   throw new Error(`pix ${JSON.stringify(csvRows.rows[1])}`);
 }
+
+const broken = parseStatement(`Extrato da conta
+Data,Documento,Histórico,Valor,Saldo
+11/12/2026,00;66,Pix recebido Maria,8,00,"1.234,56"
+09/12/2026,26;-652,Supermercado Extra,-189,90,"1.000,00"`);
+if (!broken.ok || broken.rows.length !== 2) throw new Error(`broken ${JSON.stringify(broken)}`);
+if (broken.rows[0].description !== "Pix recebido Maria" || broken.rows[0].amountCents !== 800 || broken.rows[0].kind !== "income") {
+  throw new Error(`pix row ${JSON.stringify(broken.rows[0])}`);
+}
+if (broken.rows[1].description !== "Supermercado Extra" || broken.rows[1].category !== "Alimentação" || broken.rows[1].amountCents !== 18990) {
+  throw new Error(`market row ${JSON.stringify(broken.rows[1])}`);
+}
+
+const balance = parseStatement(`11/12/2026;Uber viagem;-32,50;5000,00`);
+if (!balance.ok || balance.rows[0].description !== "Uber viagem" || balance.rows[0].amountCents !== 3250 || balance.rows[0].kind !== "expense") {
+  throw new Error(`balance ${JSON.stringify(balance)}`);
+}
+
+const typed = parseStatement(`<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>20261211<TRNAMT>42.10<FITID>x<MEMO>00;66<NAME>Supermercado Extra</STMTTRN>`);
+if (!typed.ok || typed.rows[0].kind !== "expense" || typed.rows[0].description !== "Supermercado Extra" || typed.rows[0].amountCents !== 4210) {
+  throw new Error(`typed ${JSON.stringify(typed)}`);
+}
 console.log("statement ok");
