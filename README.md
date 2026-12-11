@@ -11,6 +11,7 @@ Planilha mensal de entradas e saídas, com saldo do mês e saldo positivo acumul
 5. À direita: evolução (barras do resultado e linha do acumulado), divisão por categoria e orçamento com teto mensal. Até 80% do teto está dentro do previsto, de 80% a 100% pede atenção, acima disso está excedido. Zero no teto remove a meta.
 6. Na planilha, busque, filtre e ordene. Um clique no status alterna pago e pendente.
 7. **Exportar** baixa a planilha do período (CSV, para o Excel) ou o backup completo (JSON). Em **Dados**, importe um backup, restaure o exemplo de outubro a dezembro de 2026 ou zere a planilha.
+8. **Importar extrato do banco** lê OFX ou CSV (Nubank, Inter, Itaú, Banco do Brasil, Bradesco, Caixa e outros). A categoria é sugerida pela descrição e o que já entrou não é lançado de novo. A aba **API** gera uma chave para `POST /api/bank/ingest`: valor positivo é receita, negativo é despesa, e o campo `id` evita duplicata. O banco não libera a senha da conta para este app.
 
 Cada pessoa vê só a própria conta. Sem publicar, os dados ficam em `.pglite/` e o primeiro acesso mostra o exemplo. **Zerar planilha** apaga e não traz o exemplo de volta sozinho.
 

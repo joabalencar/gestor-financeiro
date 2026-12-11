@@ -282,6 +282,7 @@ export async function deleteEntry(scope: Scope, id: string): Promise<{ error: st
     `delete from entries where id = $1 and owner = $2 and stage = $3 returning id`,
     [id, scope.owner, scope.stage],
   );
+  await sql(`delete from bank_keys where owner = $1 and stage = $2 and entry_id = $3`, [scope.owner, scope.stage, id]);
   if (rows.length === 0) return { error: "Lançamento não encontrado.", status: 404 };
   return { ok: true };
 }
@@ -403,11 +404,13 @@ export async function saveSettings(scope: Scope, settings: AccumulateSettings): 
 export async function clearBook(scope: Scope): Promise<void> {
   await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
   await sql(`delete from budgets where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+  await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
   await markSeeded(scope);
 }
 
 export async function restoreExamples(scope: Scope): Promise<void> {
   await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+  await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
   await sql(`delete from budgets where owner = $1 and stage = $2 and year_month = $3`, [scope.owner, scope.stage, STANDING_MONTH]);
   await insertExamples(scope);
   await saveSettings(scope, DEFAULT_SETTINGS);
@@ -422,6 +425,7 @@ export async function replaceBook(
 ): Promise<{ error: string; status: number } | { ok: true }> {
   if (entries.length > 2000) return { error: "O backup tem lançamentos demais.", status: 400 };
   await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+  await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
   for (const entry of entries) {
     await sql(
       `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)

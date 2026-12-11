@@ -10,6 +10,7 @@ import {
   FileJson,
   FileSpreadsheet,
   Info,
+  Landmark,
   Pencil,
   Plus,
   RotateCcw,
@@ -19,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { BankImport } from "@/components/bank-import";
 import { InsightPanel } from "@/components/insight-panel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -75,6 +77,7 @@ export function FinanceApp() {
   const [pending, setPending] = useState(false);
   const [editing, setEditing] = useState<FinanceEntry | null>(null);
   const [confirm, setConfirm] = useState<"clear" | "reset" | null>(null);
+  const [bankOpen, setBankOpen] = useState(false);
   const [draft, setDraft] = useState(emptyDraft(today));
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -375,6 +378,7 @@ export function FinanceApp() {
                 Dados<ChevronDown className="size-3.5 text-slate-400" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuItem onClick={() => setBankOpen(true)}><Landmark className="size-4" />Importar extrato do banco</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => fileInput.current?.click()}><Upload className="size-4" />Importar backup JSON</DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setConfirm("reset")}><RotateCcw className="size-4" />Restaurar exemplos</DropdownMenuItem>
                 <DropdownMenuSeparator />
@@ -382,6 +386,7 @@ export function FinanceApp() {
               </DropdownMenuContent>
             </DropdownMenu>
             <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importJson(file); event.target.value = ""; }} />
+            <BankImport open={bankOpen} onOpenChange={setBankOpen} onImported={reload} />
           </div>
         </div>
       </div>
