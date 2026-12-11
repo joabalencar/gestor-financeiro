@@ -1,0 +1,23 @@
+import { json, readJson, rejectCrossSite, requireViewer } from "@/lib/guard";
+import { createEntry, parseEntry } from "@/lib/ledger";
+
+export async function POST(request: Request) {
+  const blocked = rejectCrossSite(request);
+  if (blocked) return blocked;
+  const viewer = await requireViewer(request);
+  if (viewer instanceof Response) return viewer;
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
+  const parsed = parseEntry(body);
+  if (!parsed.ok) return json({ error: parsed.error }, 400);
+  try {
+    const result = await createEntry(
+      { owner: viewer.sub, stage: viewer.stage, name: viewer.name, simulated: viewer.simulated },
+      parsed.value,
+    );
+    if ("error" in result) return json({ error: result.error }, result.status);
+    return json({ id: result.id }, 201);
+  } catch {
+    return json({ error: "Não foi possível lançar." }, 500);
+  }
+}
