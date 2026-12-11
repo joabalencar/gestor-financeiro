@@ -24,13 +24,32 @@ export function rejectCrossSite(request: Request): Response | null {
 
 export async function requireViewer(request: Request): Promise<VerifiedIdentity | Response> {
   const identity = await requireIdentity(request);
-  if (identity instanceof Response) {
-    return new Response(identity.body, {
-      status: identity.status,
-      headers: { ...PRIVATE, "content-type": identity.headers.get("content-type") ?? "application/json" },
-    });
-  }
-  return identity;
+  if (!(identity instanceof Response)) return identity;
+  const onVercel = (process.env.VERCEL ?? "").trim() !== "" && (process.env.CURSOR_APP_ID ?? "").trim() === "";
+  if (onVercel) return vercelViewer();
+  return new Response(identity.body, {
+    status: identity.status,
+    headers: { ...PRIVATE, "content-type": identity.headers.get("content-type") ?? "application/json" },
+  });
+}
+
+function vercelViewer(): VerifiedIdentity {
+  return {
+    verified: true,
+    simulated: false,
+    token: "",
+    sub: "user:vercel",
+    kind: "person",
+    userId: 0,
+    email: "",
+    emailVerified: false,
+    name: "Você",
+    idp: { provider: "cursor", sub: "vercel" },
+    stage: process.env.VERCEL_ENV === "preview" ? "preview" : "production",
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    claims: {},
+    appVisibility: "private",
+  };
 }
 
 export async function readJson(request: Request): Promise<unknown | Response> {

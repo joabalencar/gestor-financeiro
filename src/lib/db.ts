@@ -15,7 +15,12 @@ export async function sql<T = Record<string, unknown>>(
   params: unknown[] = [],
 ): Promise<T[]> {
   if (databaseUrl !== "") {
-    cache.dbPool ??= new pg.Pool({ connectionString: databaseUrl, max: 5 });
+    const local = /localhost|127\.0\.0\.1/.test(databaseUrl);
+    cache.dbPool ??= new pg.Pool({
+      connectionString: databaseUrl,
+      max: 1,
+      ssl: local ? undefined : { rejectUnauthorized: false },
+    });
     return (await cache.dbPool.query(text, params)).rows as T[];
   }
   const building =
