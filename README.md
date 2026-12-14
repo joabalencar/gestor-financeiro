@@ -14,7 +14,7 @@ Planilha mensal de entradas e saídas, com saldo do mês e saldo positivo acumul
 8. **Importar extrato do banco** lê OFX ou CSV (Nubank, Inter, Itaú, Banco do Brasil, Bradesco, Caixa e outros). A categoria é sugerida pela descrição e o que já entrou não é lançado de novo. A aba **API** gera uma chave para `POST /api/bank/ingest`: valor positivo é receita, negativo é despesa, e o campo `id` evita duplicata. O banco não libera a senha da conta para este app.
 9. **Baixar** salva `GestorFinanceiro.apk` na pasta Downloads do celular. No Android, abra o arquivo para instalar. Para mandar a outro celular, compartilhe esse arquivo. O iPhone não instala APK.
 
-Cada pessoa vê só a própria conta. Sem publicar, os dados ficam em `.pglite/` e o primeiro acesso mostra o exemplo. **Zerar planilha** apaga e não traz o exemplo de volta sozinho.
+Na Vercel, os dois celulares entram na mesma **conta da família**. Quem cria a conta recebe um código no topo e manda para a outra pessoa. Cada um usa o próprio nome e a própria senha, e os dois veem os mesmos lançamentos. O extrato continua sendo importado por quem tem o arquivo do banco; o outro celular só acompanha. Sem publicar, os dados ficam em `.pglite/` e o primeiro acesso mostra o exemplo. **Zerar planilha** apaga e não traz o exemplo de volta sozinho.
 
 ## Rodar localmente
 

@@ -1,4 +1,5 @@
 import { requireIdentity, type VerifiedIdentity } from "../../cursor/identity";
+import { readSession } from "@/lib/household";
 
 const PRIVATE = { "cache-control": "private, no-store" };
 
@@ -23,30 +24,36 @@ export function rejectCrossSite(request: Request): Response | null {
 }
 
 export async function requireViewer(request: Request): Promise<VerifiedIdentity | Response> {
+  try {
+    const session = await readSession(request);
+    if (session) return householdViewer(session.name, session.householdId);
+  } catch {
+    return json({ error: "Não foi possível confirmar a conta." }, 500);
+  }
   const identity = await requireIdentity(request);
   if (!(identity instanceof Response)) return identity;
   const onVercel = (process.env.VERCEL ?? "").trim() !== "" && (process.env.CURSOR_APP_ID ?? "").trim() === "";
-  if (onVercel) return vercelViewer();
+  if (onVercel) return json({ error: "Entre na conta da família." }, 401);
   return new Response(identity.body, {
     status: identity.status,
     headers: { ...PRIVATE, "content-type": identity.headers.get("content-type") ?? "application/json" },
   });
 }
 
-function vercelViewer(): VerifiedIdentity {
+function householdViewer(name: string, householdId: string): VerifiedIdentity {
   return {
     verified: true,
     simulated: false,
     token: "",
-    sub: "user:vercel",
+    sub: `home:${householdId}`,
     kind: "person",
     userId: 0,
     email: "",
     emailVerified: false,
-    name: "Você",
-    idp: { provider: "cursor", sub: "vercel" },
-    stage: process.env.VERCEL_ENV === "preview" ? "preview" : "production",
-    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    name,
+    idp: { provider: "cursor", sub: householdId },
+    stage: "production",
+    expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
     claims: {},
     appVisibility: "private",
   };

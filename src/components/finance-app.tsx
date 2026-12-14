@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { BankImport } from "@/components/bank-import";
+import { HouseholdGate } from "@/components/household-gate";
 import { InsightPanel } from "@/components/insight-panel";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -78,6 +79,8 @@ export function FinanceApp() {
   const [editing, setEditing] = useState<FinanceEntry | null>(null);
   const [confirm, setConfirm] = useState<"clear" | "reset" | null>(null);
   const [bankOpen, setBankOpen] = useState(false);
+  const [needsLogin, setNeedsLogin] = useState(false);
+  const [home, setHome] = useState<{ code: string; householdName: string } | null>(null);
   const [draft, setDraft] = useState(emptyDraft(today));
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -99,10 +102,21 @@ export function FinanceApp() {
         setBook(payload);
         setSettings(payload.settings);
         setError(null);
+        setNeedsLogin(false);
+        void fetch("/api/auth")
+          .then(async (response) => (response.ok ? ((await response.json()) as { code?: string; householdName?: string }) : null))
+          .then((session) => {
+            if (ignore) return;
+            setHome(session?.code && session.householdName ? { code: session.code, householdName: session.householdName } : null);
+          })
+          .catch(() => undefined);
       })
       .catch((reason: unknown) => {
         if (ignore || (reason instanceof DOMException && reason.name === "AbortError")) return;
-        setError(reason instanceof Error && reason.message === "auth" ? "Entre com a sua conta para ver o gestor." : "Não foi possível abrir a planilha.");
+        const auth = reason instanceof Error && reason.message === "auth";
+        setNeedsLogin(auth);
+        setHome(null);
+        setError(auth ? null : "Não foi possível abrir a planilha.");
       });
     return () => {
       ignore = true;
@@ -314,6 +328,15 @@ export function FinanceApp() {
   const categories = [...new Set([...categoriesFor("income"), ...categoriesFor("expense")])];
   const hasFilters = search !== "" || typeFilter !== "ALL" || categoryFilter !== "ALL" || statusFilter !== "ALL";
 
+  async function leaveHome() {
+    await fetch("/api/auth", { method: "DELETE" });
+    setBook(null);
+    setHome(null);
+    setNeedsLogin(true);
+  }
+
+  if (!book && needsLogin) return <HouseholdGate onReady={reload} />;
+
   if (!book && !error) {
     return (
       <div className="min-h-full bg-slate-100">
@@ -340,7 +363,7 @@ export function FinanceApp() {
 
   return (
     <div className="min-h-full bg-slate-100 text-slate-900">
-      <TopBar viewer={book?.viewerName} simulated={book?.simulated} />
+      <TopBar viewer={book?.viewerName} simulated={book?.simulated} home={home} onLeave={() => void leaveHome()} />
 
       <div className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between">
@@ -614,7 +637,7 @@ export function FinanceApp() {
   );
 }
 
-function TopBar({ viewer, simulated }: { viewer?: string; simulated?: boolean }) {
+function TopBar({ viewer, simulated, home, onLeave }: { viewer?: string; simulated?: boolean; home?: { code: string; householdName: string } | null; onLeave?: () => void }) {
   return (
     <header className="bg-slate-900 text-white">
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
@@ -622,7 +645,7 @@ function TopBar({ viewer, simulated }: { viewer?: string; simulated?: boolean })
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-blue-700 text-sm font-bold">GF</span>
           <div className="min-w-0 leading-tight">
             <p className="truncate text-sm font-semibold">Gestor Financeiro Pessoal</p>
-            <p className="hidden text-xs text-slate-400 sm:block">Controle de receitas, despesas e reserva</p>
+            <p className="truncate text-xs text-slate-400">{home ? `${home.householdName} · ${home.code}` : "Controle de receitas, despesas e reserva"}</p>
           </div>
         </div>
         <InstallButton />
@@ -631,6 +654,11 @@ function TopBar({ viewer, simulated }: { viewer?: string; simulated?: boolean })
             {simulated ? <span className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-300 uppercase">Prévia</span> : null}
             <span className="hidden truncate sm:inline">{viewer}</span>
             <span className="flex size-7 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white">{initials(viewer)}</span>
+            {home && onLeave ? (
+              <button type="button" onClick={onLeave} className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
+                Sair
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

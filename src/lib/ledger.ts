@@ -454,6 +454,10 @@ export async function replaceBook(
 }
 
 async function ensureSamples(scope: Scope): Promise<void> {
+  if (scope.owner.startsWith("home:")) {
+    await markSeeded(scope);
+    return;
+  }
   const claimed = await sql<{ owner: string }>(
     `insert into ledger_flags (owner, stage, seeded) values ($1, $2, true)
      on conflict (owner, stage) do nothing
