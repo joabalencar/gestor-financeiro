@@ -36,7 +36,7 @@ export function HouseholdGate({ onReady }: { onReady: () => void }) {
 
   return (
     <div className="min-h-full bg-slate-100">
-      <header className="bg-slate-900 text-white">
+      <header className="bg-slate-900 pt-[env(safe-area-inset-top)] text-white">
         <div className="mx-auto flex h-14 max-w-lg items-center gap-3 px-4">
           <span className="flex size-8 items-center justify-center rounded-md bg-blue-700 text-sm font-bold">GF</span>
           <p className="text-sm font-semibold">Gestor Financeiro Pessoal</p>

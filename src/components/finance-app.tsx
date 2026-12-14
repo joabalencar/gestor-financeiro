@@ -639,7 +639,7 @@ export function FinanceApp() {
 
 function TopBar({ viewer, simulated, home, onLeave }: { viewer?: string; simulated?: boolean; home?: { code: string; householdName: string } | null; onLeave?: () => void }) {
   return (
-    <header className="bg-slate-900 text-white">
+    <header className="bg-slate-900 pt-[env(safe-area-inset-top)] text-white">
       <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:py-0 sm:px-6">
         <div className="flex min-w-0 items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
