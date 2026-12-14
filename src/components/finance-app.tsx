@@ -640,27 +640,33 @@ export function FinanceApp() {
 function TopBar({ viewer, simulated, home, onLeave }: { viewer?: string; simulated?: boolean; home?: { code: string; householdName: string } | null; onLeave?: () => void }) {
   return (
     <header className="bg-slate-900 text-white">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-blue-700 text-sm font-bold">GF</span>
-          <div className="min-w-0 leading-tight">
-            <p className="truncate text-sm font-semibold">Gestor Financeiro Pessoal</p>
-            <p className="truncate text-xs text-slate-400">{home ? `${home.householdName} · ${home.code}` : "Controle de receitas, despesas e reserva"}</p>
+      <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:py-0 sm:px-6">
+        <div className="flex min-w-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-blue-700 text-sm font-bold">GF</span>
+            <div className="min-w-0 leading-tight">
+              <p className="truncate text-sm font-semibold sm:hidden">Gestor</p>
+              <p className="hidden truncate text-sm font-semibold sm:block">Gestor Financeiro Pessoal</p>
+              <p className="hidden truncate text-xs text-slate-400 sm:block">{home ? `${home.householdName} · ${home.code}` : "Controle de receitas, despesas e reserva"}</p>
+            </div>
           </div>
-        </div>
-        <InstallButton />
-        {viewer ? (
-          <div className="flex min-w-0 items-center gap-2 text-xs text-slate-300">
-            {simulated ? <span className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-300 uppercase">Prévia</span> : null}
-            <span className="hidden truncate sm:inline">{viewer}</span>
-            <span className="flex size-7 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white">{initials(viewer)}</span>
-            {home && onLeave ? (
-              <button type="button" onClick={onLeave} className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
-                Sair
-              </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <InstallButton />
+            {viewer ? (
+              <>
+                {simulated ? <span className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-300 uppercase">Prévia</span> : null}
+                <span className="hidden truncate text-xs text-slate-300 sm:inline">{viewer}</span>
+                <span className="flex size-7 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white">{initials(viewer)}</span>
+                {home && onLeave ? (
+                  <button type="button" onClick={onLeave} className="rounded border border-white/15 px-2 py-1 text-[11px] font-medium text-slate-200">
+                    Sair
+                  </button>
+                ) : null}
+              </>
             ) : null}
           </div>
-        ) : null}
+        </div>
+        {home ? <p className="truncate text-xs text-slate-300 sm:hidden">{home.householdName} · {home.code}</p> : null}
       </div>
     </header>
   );
