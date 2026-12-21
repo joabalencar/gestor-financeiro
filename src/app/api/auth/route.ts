@@ -1,13 +1,18 @@
 import { clearSessionCookie, createHousehold, enterHousehold, readSession, revokeSession, sessionCookie } from "@/lib/household";
 import { json, rejectCrossSite, readJson } from "@/lib/guard";
 
+function safeDetail(error: unknown): string {
+  const message = error instanceof Error ? error.message : "erro desconhecido";
+  return message.replace(/postgres(?:ql)?:\/\/\S+/gi, "[banco]").slice(0, 240);
+}
+
 export async function GET(request: Request) {
   try {
     const session = await readSession(request);
     if (!session) return json({ error: "Entre na conta da família." }, 401);
     return json({ name: session.name, householdName: session.householdName, code: session.code });
-  } catch {
-    return json({ error: "Não foi possível abrir a conta." }, 500);
+  } catch (error) {
+    return json({ error: "Não foi possível abrir a conta.", detail: safeDetail(error) }, 500);
   }
 }
 
@@ -34,8 +39,8 @@ export async function POST(request: Request) {
         "set-cookie": sessionCookie(result.token, request),
       },
     });
-  } catch {
-    return json({ error: "Não foi possível entrar." }, 500);
+  } catch (error) {
+    return json({ error: "Não foi possível entrar.", detail: safeDetail(error) }, 500);
   }
 }
 
