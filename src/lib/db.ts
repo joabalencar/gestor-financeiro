@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
@@ -10,10 +11,10 @@ export function isPublishedApp(): boolean {
   return published;
 }
 
-export async function sql<T = Record<string, unknown>>(
-  text: string,
-  params: unknown[] = [],
-): Promise<T[]> {
+type Query = <T>(text: string, params: unknown[]) => Promise<T[]>;
+const transactionQuery = new AsyncLocalStorage<Query>();
+
+async function database() {
   if (databaseUrl !== "") {
     const local = /localhost|127\.0\.0\.1/.test(databaseUrl);
     cache.dbPool ??= new pg.Pool({
@@ -21,22 +22,70 @@ export async function sql<T = Record<string, unknown>>(
       max: 1,
       ssl: local ? undefined : { rejectUnauthorized: false },
     });
-    return (await cache.dbPool.query(text, params)).rows as T[];
+    return cache.dbPool;
   }
-  const building =
-    process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
-  if (published && !building) {
+  if ((published || process.env.VERCEL) && !buildingLocal()) {
     throw new Error("DATABASE_URL is not set: declare the database in cursor-app.json and publish again");
   }
   cache.dbLocal ??= startLocal().catch((error: unknown) => {
     cache.dbLocal = undefined;
     throw error;
   });
-  return (await (await cache.dbLocal).query<T>(text, params)).rows;
+  return cache.dbLocal;
+}
+
+export async function sql<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
+  const query = transactionQuery.getStore();
+  if (query) return query<T>(text, params);
+  const db = await database();
+  if (db instanceof pg.Pool) return (await db.query(text, params)).rows as T[];
+  return (await db.query<T>(text, params)).rows;
+}
+
+// Keep every helper within an operation on the same connection, including PGlite.
+export async function transaction<T>(run: () => Promise<T>): Promise<T> {
+  if (transactionQuery.getStore()) return run();
+  const db = await database();
+  if (!(db instanceof pg.Pool)) {
+    return db.transaction((tx) =>
+      transactionQuery.run(
+        async <R>(text: string, params: unknown[]) => (await tx.query<R>(text, params)).rows,
+        run,
+      ),
+    );
+  }
+  const client = await db.connect();
+  try {
+    await client.query("begin");
+    const result = await transactionQuery.run(
+      async <R>(text: string, params: unknown[]) => (await client.query(text, params)).rows as R[],
+      run,
+    );
+    await client.query("commit");
+    return result;
+  } catch (error) {
+    await client.query("rollback");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export function withBookLock<T>(scope: { owner: string; stage: string }, run: () => Promise<T>) {
+  return transaction(async () => {
+    const args = [scope.owner, scope.stage];
+    await sql("insert into ledger_flags (owner,stage) values ($1,$2) on conflict do nothing", args);
+    await sql("select owner from ledger_flags where owner=$1 and stage=$2 for update", args);
+    return run();
+  });
+}
+
+function buildingLocal() {
+  return process.env.npm_lifecycle_event === "build" || process.env.NEXT_PHASE === "phase-production-build";
 }
 
 async function startLocal(): Promise<PGlite> {
-  const db = new PGlite(process.env.NODE_ENV === "production" ? undefined : ".pglite");
+  const db = new PGlite(buildingLocal() ? undefined : ".pglite");
   try {
     await db.exec("create table if not exists schema_migrations (name text primary key)");
     const done = new Set(

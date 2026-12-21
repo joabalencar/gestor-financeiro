@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Button } from "@/components/ui/button";
+import { Logo } from "./dashboard";
 
 export function HouseholdGate({ onReady }: { onReady: () => void }) {
   const [mode, setMode] = useState<"create" | "enter">("create");
@@ -35,51 +35,85 @@ export function HouseholdGate({ onReady }: { onReady: () => void }) {
   }
 
   return (
-    <div className="min-h-full bg-slate-100">
-      <header className="bg-slate-900 pt-[env(safe-area-inset-top)] text-white">
-        <div className="mx-auto flex h-14 max-w-lg items-center gap-3 px-4">
-          <span className="flex size-8 items-center justify-center rounded-md bg-blue-700 text-sm font-bold">GF</span>
-          <p className="text-sm font-semibold">Gestor Financeiro Pessoal</p>
+    <div className="gf-app">
+      <header className="upper">
+        <div className="mast">
+          <Logo />
         </div>
       </header>
-      <main className="mx-auto flex max-w-lg flex-col gap-4 px-4 py-8">
+      <main className="gf-gate">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Uma conta para os dois celulares</h1>
-          <p className="mt-2 text-sm text-slate-600">
-            Você importa o extrato no seu celular. Sua esposa entra com o código da família e vê os mesmos gastos, sem instalar o aplicativo do banco.
-          </p>
+          <h1>Finanças da família</h1>
+          <p className="gf-note">Acompanhe seus lançamentos, pagamentos e reserva em uma conta compartilhada.</p>
         </div>
-        <div className="flex gap-1 rounded-md bg-slate-200 p-1">
-          <button type="button" onClick={() => setMode("create")} className={`h-9 flex-1 rounded text-sm font-medium ${mode === "create" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}>
-            Criar a conta
+        <div className="gf-switch">
+          <button
+            type="button"
+            aria-pressed={mode === "create"}
+            onClick={() => {
+              setError(null);
+              setMode("create");
+            }}
+          >
+            Criar conta
           </button>
-          <button type="button" onClick={() => setMode("enter")} className={`h-9 flex-1 rounded text-sm font-medium ${mode === "enter" ? "bg-white text-slate-900 shadow-sm" : "text-slate-600"}`}>
+          <button
+            type="button"
+            aria-pressed={mode === "enter"}
+            onClick={() => {
+              setError(null);
+              setMode("enter");
+            }}
+          >
             Entrar com código
           </button>
         </div>
-        <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white p-4">
+        <form onSubmit={(event) => void submit(event)} className="gf-fields">
           {mode === "enter" ? (
             <label className="flex flex-col gap-1 text-sm text-slate-700">
               Código da família
-              <input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} autoComplete="off" className="h-10 rounded-md border border-slate-300 px-3 tracking-widest uppercase" />
+              <input
+                value={code}
+                onChange={(event) => setCode(event.target.value.toUpperCase())}
+                required
+                autoComplete="off"
+                className="h-10 rounded-md border border-slate-300 px-3 tracking-widest uppercase"
+              />
             </label>
           ) : null}
           <label className="flex flex-col gap-1 text-sm text-slate-700">
             Seu nome
-            <input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" className="h-10 rounded-md border border-slate-300 px-3" />
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              maxLength={40}
+              autoComplete="name"
+              className="h-10 rounded-md border border-slate-300 px-3"
+            />
           </label>
           <label className="flex flex-col gap-1 text-sm text-slate-700">
             Senha
-            <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" autoComplete={mode === "create" ? "new-password" : "current-password"} className="h-10 rounded-md border border-slate-300 px-3" />
+            <input
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              required
+              minLength={6}
+              maxLength={72}
+              placeholder="Mínimo de 6 caracteres"
+              type="password"
+              autoComplete={mode === "create" ? "new-password" : "current-password"}
+              className="h-10 rounded-md border border-slate-300 px-3"
+            />
           </label>
           {error ? <p className="text-sm text-red-700">{error}</p> : null}
-          <Button type="submit" disabled={pending} className="bg-blue-700 text-white hover:bg-blue-800">
+          <button type="submit" disabled={pending} className="gf-submit">
             {pending ? "Entrando…" : mode === "create" ? "Criar e gerar o código" : "Entrar"}
-          </Button>
+          </button>
           <p className="text-xs text-slate-500">
             {mode === "create"
-              ? "Depois de criar, o código aparece no topo. Mande esse código para ela."
-              : "Use o mesmo código nos dois celulares. Cada um entra com o próprio nome e a própria senha."}
+              ? "Depois de criar a conta, toque no perfil no alto da tela para copiar o código da família."
+              : "Use o código da família. Um nome novo cria outro membro. Para retornar, use o mesmo nome e senha."}
           </p>
         </form>
       </main>

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { Providers } from "@/components/providers";
 import "./globals.css";
+import "./finance.css";
 
 const body = Inter({
   subsets: ["latin"],
@@ -17,12 +18,12 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0f172a",
+  themeColor: "#ffffff",
 };
 
 export const metadata: Metadata = {
   title: "Gestor Financeiro Pessoal",
-  description: "Controle mensal de entradas e saídas, com saldo positivo acumulado de um mês para o outro.",
+  description: "Acompanhe os pagamentos, o saldo previsto e a reserva da família.",
   applicationName: "Gestor Financeiro",
   manifest: "/manifest.webmanifest",
   appleWebApp: {

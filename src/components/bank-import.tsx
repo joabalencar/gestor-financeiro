@@ -68,14 +68,19 @@ export function BankImport({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text }),
       });
-      const body = (await response.json().catch(() => null)) as { error?: string; rows?: Omit<PreviewRow, "selected">[] } | null;
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        rows?: Omit<PreviewRow, "selected">[];
+      } | null;
       if (!response.ok || !body?.rows) {
         toast.error(body?.error ?? "Não foi possível ler o extrato.");
         return;
       }
       setRows(body.rows.map((row) => ({ ...row, selected: !row.duplicate })));
       const fresh = body.rows.filter((row) => !row.duplicate).length;
-      toast.success(fresh === 0 ? "Esses lançamentos já estão na planilha." : `${fresh} lançamentos novos no extrato.`);
+      toast.success(
+        fresh === 0 ? "Esses lançamentos já estão na planilha." : `${fresh} lançamentos novos no extrato.`,
+      );
     } catch {
       toast.error("Não foi possível ler o arquivo.");
     } finally {
@@ -105,21 +110,32 @@ export function BankImport({
             })),
           }),
         });
-        const body = (await response.json().catch(() => null)) as { error?: string; imported?: number; skipped?: number } | null;
+        const body = (await response.json().catch(() => null)) as {
+          error?: string;
+          imported?: number;
+          skipped?: number;
+        } | null;
         imported += body?.imported ?? 0;
         skipped += body?.skipped ?? 0;
-        if (!response.ok && response.status !== 409) {
-          toast.error(body?.error ?? "Não foi possível lançar o extrato.");
+        if (!response.ok || body?.error) {
+          toast.error(
+            (body?.error ?? "Não foi possível lançar o extrato.") + (imported ? " Já gravados: " + imported : ""),
+          );
+          if (imported) onImported();
           return;
         }
-        if (body?.error) toast.error(body.error);
       }
       toast.success(`${imported} lançamentos gravados${skipped > 0 ? `. ${skipped} já existiam.` : "."}`);
       setRows([]);
       onImported();
       onOpenChange(false);
     } catch {
-      toast.error("Não foi possível lançar o extrato.");
+      if (imported) onImported();
+      toast.error(
+        imported
+          ? "Conexão interrompida após " + imported + " lançamentos. Confira a planilha."
+          : "Não foi possível lançar o extrato.",
+      );
     } finally {
       setSaving(false);
     }
@@ -152,14 +168,23 @@ export function BankImport({
             Lançamentos do banco
           </DialogTitle>
           <DialogDescription>
-            O banco não entrega a senha da conta para um aplicativo pessoal. Exporte o OFX ou CSV no app do banco, ou envie os movimentos para a API com uma chave sua. O que já foi lançado não entra de novo.
+            O banco não entrega a senha da conta para um aplicativo pessoal. Exporte o OFX ou CSV no app do banco,
+            ou envie os movimentos para a API com uma chave sua. O que já foi lançado não entra de novo.
           </DialogDescription>
         </DialogHeader>
         <div className="flex gap-1 rounded-md bg-slate-100 p-1">
-          <button type="button" onClick={() => setTab("file")} className={`h-8 flex-1 rounded text-sm font-medium ${tab === "file" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>
+          <button
+            type="button"
+            onClick={() => setTab("file")}
+            className={`h-8 flex-1 rounded text-sm font-medium ${tab === "file" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
+          >
             Extrato
           </button>
-          <button type="button" onClick={() => setTab("api")} className={`h-8 flex-1 rounded text-sm font-medium ${tab === "api" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>
+          <button
+            type="button"
+            onClick={() => setTab("api")}
+            className={`h-8 flex-1 rounded text-sm font-medium ${tab === "api" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
+          >
             API
           </button>
         </div>
@@ -185,7 +210,10 @@ export function BankImport({
                   <table className="w-full text-left text-sm">
                     <tbody>
                       {rows.map((row, index) => (
-                        <tr key={`${row.fingerprint}-${index}`} className={row.duplicate ? "text-slate-400" : "text-slate-800"}>
+                        <tr
+                          key={`${row.fingerprint}-${index}`}
+                          className={row.duplicate ? "text-slate-400" : "text-slate-800"}
+                        >
                           <td className="w-8 px-2 py-1.5">
                             <input
                               type="checkbox"
@@ -194,13 +222,21 @@ export function BankImport({
                               aria-label={`Lançar ${row.description}`}
                               onChange={(event) => {
                                 const selected = event.target.checked;
-                                setRows((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, selected } : item)));
+                                setRows((current) =>
+                                  current.map((item, itemIndex) =>
+                                    itemIndex === index ? { ...item, selected } : item,
+                                  ),
+                                );
                               }}
                             />
                           </td>
-                          <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">{row.occurredOn.split("-").reverse().join("/")}</td>
+                          <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">
+                            {row.occurredOn.split("-").reverse().join("/")}
+                          </td>
                           <td className="px-2 py-1.5 break-words">{row.description}</td>
-                          <td className={`px-2 py-1.5 text-right whitespace-nowrap tabular-nums ${row.kind === "expense" ? "text-red-700" : "text-emerald-700"}`}>
+                          <td
+                            className={`px-2 py-1.5 text-right whitespace-nowrap tabular-nums ${row.kind === "expense" ? "text-red-700" : "text-emerald-700"}`}
+                          >
                             {row.kind === "expense" ? "−" : "+"}
                             {formatBrl(row.amountCents)}
                           </td>
@@ -214,7 +250,11 @@ export function BankImport({
                                 className="h-8 max-w-36 rounded border border-slate-200 bg-white px-1 text-xs"
                                 onChange={(event) => {
                                   const category = event.target.value;
-                                  setRows((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, category } : item)));
+                                  setRows((current) =>
+                                    current.map((item, itemIndex) =>
+                                      itemIndex === index ? { ...item, category } : item,
+                                    ),
+                                  );
                                 }}
                               >
                                 {categoriesFor(row.kind).map((category) => (
@@ -229,17 +269,29 @@ export function BankImport({
                   </table>
                 </div>
                 <Button type="button" disabled={saving || chosen.length === 0} onClick={() => void commit()}>
-                  {saving ? "Lançando…" : `Lançar ${chosen.length} ${chosen.length === 1 ? "movimento" : "movimentos"}`}
+                  {saving
+                    ? "Lançando…"
+                    : `Lançar ${chosen.length} ${chosen.length === 1 ? "movimento" : "movimentos"}`}
                 </Button>
               </>
             ) : (
-              <p className="text-xs text-slate-500">No aplicativo do banco, exporte o extrato em OFX ou CSV. Nubank, Inter, Itaú, Banco do Brasil, Bradesco e Caixa oferecem esse arquivo.</p>
+              <p className="text-xs text-slate-500">
+                No aplicativo do banco, exporte o extrato em OFX ou CSV. Nubank, Inter, Itaú, Banco do Brasil,
+                Bradesco e Caixa oferecem esse arquivo.
+              </p>
             )}
           </div>
         ) : (
           <div className="flex flex-col gap-3 text-sm text-slate-700">
-            <p>Gere uma chave e envie os movimentos para <span className="font-medium">POST /api/bank/ingest</span>. Valor positivo entra como receita. Valor negativo entra como despesa. Repetir o mesmo <span className="font-medium">id</span> não duplica o lançamento.</p>
-            <p className="text-xs text-slate-500">{prefix ? `Chave atual começa com ${prefix}.` : "Nenhuma chave gerada ainda."} Gerar outra chave apaga a anterior.</p>
+            <p>
+              Gere uma chave e envie os movimentos para <span className="font-medium">POST /api/bank/ingest</span>.
+              Valor positivo entra como receita. Valor negativo entra como despesa. Repetir o mesmo{" "}
+              <span className="font-medium">id</span> não duplica o lançamento.
+            </p>
+            <p className="text-xs text-slate-500">
+              {prefix ? `Chave atual começa com ${prefix}.` : "Nenhuma chave gerada ainda."} Gerar outra chave
+              apaga a anterior.
+            </p>
             <Button type="button" variant="outline" disabled={minting} onClick={() => void mint()}>
               {minting ? "Gerando…" : prefix ? "Gerar outra chave" : "Gerar chave"}
             </Button>

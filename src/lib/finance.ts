@@ -12,6 +12,7 @@ export type FinanceEntry = {
   amountCents: number;
   occurredOn: string;
   sample: boolean;
+  fingerprint?: string;
 };
 
 export type AccumulateSettings = {
@@ -41,27 +42,195 @@ export const DEFAULT_SETTINGS: AccumulateSettings = {
 };
 
 export const EXAMPLE_ENTRIES: Omit<FinanceEntry, "sample">[] = [
-  { id: "ex-10-1", kind: "income", occurredOn: "2026-10-05", description: "Salário Mensal", category: "Salário", status: "pago", amountCents: 520000 },
-  { id: "ex-10-2", kind: "income", occurredOn: "2026-10-18", description: "Plantão Fim de Semana", category: "Renda Extra/Plantão", status: "pago", amountCents: 65000 },
-  { id: "ex-10-3", kind: "expense", occurredOn: "2026-10-07", description: "Aluguel e Condomínio", category: "Moradia", status: "pago", amountCents: 175000 },
-  { id: "ex-10-4", kind: "expense", occurredOn: "2026-10-12", description: "Supermercado do Mês", category: "Alimentação", status: "pago", amountCents: 98000 },
-  { id: "ex-10-5", kind: "expense", occurredOn: "2026-10-15", description: "Energia, Água e Internet", category: "Contas Fixas", status: "pago", amountCents: 45000 },
-  { id: "ex-10-6", kind: "expense", occurredOn: "2026-10-22", description: "Combustível", category: "Transporte", status: "pago", amountCents: 42000 },
-  { id: "ex-10-7", kind: "expense", occurredOn: "2026-10-27", description: "Jantar e Cinema", category: "Lazer", status: "pago", amountCents: 40000 },
-  { id: "ex-11-1", kind: "income", occurredOn: "2026-11-05", description: "Salário Mensal", category: "Salário", status: "pago", amountCents: 520000 },
-  { id: "ex-11-2", kind: "income", occurredOn: "2026-11-20", description: "Freelance Consultoria", category: "Renda Extra/Plantão", status: "pago", amountCents: 105000 },
-  { id: "ex-11-3", kind: "expense", occurredOn: "2026-11-07", description: "Aluguel e Condomínio", category: "Moradia", status: "pago", amountCents: 175000 },
-  { id: "ex-11-4", kind: "expense", occurredOn: "2026-11-11", description: "Supermercado e Açougue", category: "Alimentação", status: "pago", amountCents: 102000 },
-  { id: "ex-11-5", kind: "expense", occurredOn: "2026-11-15", description: "Energia, Água e Internet", category: "Contas Fixas", status: "pago", amountCents: 44000 },
-  { id: "ex-11-6", kind: "expense", occurredOn: "2026-11-24", description: "Combustível e Estacionamento", category: "Transporte", status: "pago", amountCents: 41000 },
-  { id: "ex-11-7", kind: "expense", occurredOn: "2026-11-28", description: "Farmácia e Exames", category: "Saúde", status: "pago", amountCents: 45000 },
-  { id: "ex-12-1", kind: "income", occurredOn: "2026-12-05", description: "Salário Mensal", category: "Salário", status: "pago", amountCents: 520000 },
-  { id: "ex-12-2", kind: "income", occurredOn: "2026-12-10", description: "2ª Parcela 13º + Plantão", category: "Renda Extra/Plantão", status: "pago", amountCents: 235000 },
-  { id: "ex-12-3", kind: "expense", occurredOn: "2026-12-07", description: "Aluguel e Condomínio", category: "Moradia", status: "pago", amountCents: 175000 },
-  { id: "ex-12-4", kind: "expense", occurredOn: "2026-12-11", description: "Supermercado do Mês", category: "Alimentação", status: "pago", amountCents: 115000 },
-  { id: "ex-12-5", kind: "expense", occurredOn: "2026-12-15", description: "Energia, Água e Internet", category: "Contas Fixas", status: "pendente", amountCents: 46580 },
-  { id: "ex-12-6", kind: "expense", occurredOn: "2026-12-18", description: "Combustível Viagem", category: "Transporte", status: "pendente", amountCents: 42000 },
-  { id: "ex-12-7", kind: "expense", occurredOn: "2026-12-22", description: "Presentes e Confraternização", category: "Lazer", status: "pendente", amountCents: 45000 },
+  {
+    id: "ex-10-1",
+    kind: "income",
+    occurredOn: "2026-10-05",
+    description: "Salário Mensal",
+    category: "Salário",
+    status: "pago",
+    amountCents: 520000,
+  },
+  {
+    id: "ex-10-2",
+    kind: "income",
+    occurredOn: "2026-10-18",
+    description: "Plantão Fim de Semana",
+    category: "Renda Extra/Plantão",
+    status: "pago",
+    amountCents: 65000,
+  },
+  {
+    id: "ex-10-3",
+    kind: "expense",
+    occurredOn: "2026-10-07",
+    description: "Aluguel e Condomínio",
+    category: "Moradia",
+    status: "pago",
+    amountCents: 175000,
+  },
+  {
+    id: "ex-10-4",
+    kind: "expense",
+    occurredOn: "2026-10-12",
+    description: "Supermercado do Mês",
+    category: "Alimentação",
+    status: "pago",
+    amountCents: 98000,
+  },
+  {
+    id: "ex-10-5",
+    kind: "expense",
+    occurredOn: "2026-10-15",
+    description: "Energia, Água e Internet",
+    category: "Contas Fixas",
+    status: "pago",
+    amountCents: 45000,
+  },
+  {
+    id: "ex-10-6",
+    kind: "expense",
+    occurredOn: "2026-10-22",
+    description: "Combustível",
+    category: "Transporte",
+    status: "pago",
+    amountCents: 42000,
+  },
+  {
+    id: "ex-10-7",
+    kind: "expense",
+    occurredOn: "2026-10-27",
+    description: "Jantar e Cinema",
+    category: "Lazer",
+    status: "pago",
+    amountCents: 40000,
+  },
+  {
+    id: "ex-11-1",
+    kind: "income",
+    occurredOn: "2026-11-05",
+    description: "Salário Mensal",
+    category: "Salário",
+    status: "pago",
+    amountCents: 520000,
+  },
+  {
+    id: "ex-11-2",
+    kind: "income",
+    occurredOn: "2026-11-20",
+    description: "Freelance Consultoria",
+    category: "Renda Extra/Plantão",
+    status: "pago",
+    amountCents: 105000,
+  },
+  {
+    id: "ex-11-3",
+    kind: "expense",
+    occurredOn: "2026-11-07",
+    description: "Aluguel e Condomínio",
+    category: "Moradia",
+    status: "pago",
+    amountCents: 175000,
+  },
+  {
+    id: "ex-11-4",
+    kind: "expense",
+    occurredOn: "2026-11-11",
+    description: "Supermercado e Açougue",
+    category: "Alimentação",
+    status: "pago",
+    amountCents: 102000,
+  },
+  {
+    id: "ex-11-5",
+    kind: "expense",
+    occurredOn: "2026-11-15",
+    description: "Energia, Água e Internet",
+    category: "Contas Fixas",
+    status: "pago",
+    amountCents: 44000,
+  },
+  {
+    id: "ex-11-6",
+    kind: "expense",
+    occurredOn: "2026-11-24",
+    description: "Combustível e Estacionamento",
+    category: "Transporte",
+    status: "pago",
+    amountCents: 41000,
+  },
+  {
+    id: "ex-11-7",
+    kind: "expense",
+    occurredOn: "2026-11-28",
+    description: "Farmácia e Exames",
+    category: "Saúde",
+    status: "pago",
+    amountCents: 45000,
+  },
+  {
+    id: "ex-12-1",
+    kind: "income",
+    occurredOn: "2026-12-05",
+    description: "Salário Mensal",
+    category: "Salário",
+    status: "pago",
+    amountCents: 520000,
+  },
+  {
+    id: "ex-12-2",
+    kind: "income",
+    occurredOn: "2026-12-10",
+    description: "2ª Parcela 13º + Plantão",
+    category: "Renda Extra/Plantão",
+    status: "pago",
+    amountCents: 235000,
+  },
+  {
+    id: "ex-12-3",
+    kind: "expense",
+    occurredOn: "2026-12-07",
+    description: "Aluguel e Condomínio",
+    category: "Moradia",
+    status: "pago",
+    amountCents: 175000,
+  },
+  {
+    id: "ex-12-4",
+    kind: "expense",
+    occurredOn: "2026-12-11",
+    description: "Supermercado do Mês",
+    category: "Alimentação",
+    status: "pago",
+    amountCents: 115000,
+  },
+  {
+    id: "ex-12-5",
+    kind: "expense",
+    occurredOn: "2026-12-15",
+    description: "Energia, Água e Internet",
+    category: "Contas Fixas",
+    status: "pendente",
+    amountCents: 46580,
+  },
+  {
+    id: "ex-12-6",
+    kind: "expense",
+    occurredOn: "2026-12-18",
+    description: "Combustível Viagem",
+    category: "Transporte",
+    status: "pendente",
+    amountCents: 42000,
+  },
+  {
+    id: "ex-12-7",
+    kind: "expense",
+    occurredOn: "2026-12-22",
+    description: "Presentes e Confraternização",
+    category: "Lazer",
+    status: "pendente",
+    amountCents: 45000,
+  },
 ];
 
 export const EXAMPLE_BUDGETS: Record<string, number> = {
@@ -117,9 +286,16 @@ export function buildMonthlyLedger(
       month = 1;
       year += 1;
     }
-    if (allMonths.length > 240) break;
+    if (allMonths.length >= 1212) break;
   }
 
+  const buckets = new Map<string, FinanceEntry[]>();
+  for (const entry of entries) {
+    const key = entry.occurredOn.slice(0, 7);
+    const bucket = buckets.get(key) ?? [];
+    bucket.push(entry);
+    buckets.set(key, bucket);
+  }
   let running = 0;
   return allMonths.map((ym) => {
     let incomeAll = 0;
@@ -127,8 +303,7 @@ export function buildMonthlyLedger(
     let incomeCount = 0;
     let incomePaid = 0;
     let expensePaid = 0;
-    for (const entry of entries) {
-      if (!entry.occurredOn.startsWith(ym)) continue;
+    for (const entry of buckets.get(ym) ?? []) {
       if (entry.kind === "income") {
         incomeAll += entry.amountCents;
         incomeCount += 1;

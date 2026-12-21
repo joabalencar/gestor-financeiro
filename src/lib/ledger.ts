@@ -1,4 +1,6 @@
-import { isPublishedApp, sql } from "@/lib/db";
+import { readMoves, insertMoves } from "@/lib/reserve-store";
+import type { Move, SavedMove } from "@/lib/reserve";
+import { isPublishedApp, sql, transaction, withBookLock } from "@/lib/db";
 import {
   EXAMPLE_BUDGETS,
   EXAMPLE_ENTRIES,
@@ -10,7 +12,7 @@ import {
   type TxStatus,
   DEFAULT_SETTINGS,
 } from "@/lib/finance";
-import { isMonthKey, monthBounds, monthsBetween } from "@/lib/months";
+import { isMonthKey, monthBounds, monthsBetween, validDate } from "@/lib/months";
 
 const MAX_CENTS = 100_000_000_000;
 const MAX_PER_MONTH = 2_000;
@@ -26,7 +28,7 @@ export type EntryInput = {
   status: TxStatus;
 };
 
-export type EntryRow = EntryInput & { id: string; sample: boolean };
+export type EntryRow = FinanceEntry;
 
 export type MonthView = {
   month: string;
@@ -64,9 +66,14 @@ export function parseEntry(body: unknown): { ok: true; value: EntryInput } | { o
     return { ok: false, error: "Informe uma categoria de até 40 caracteres." };
   }
   const occurredOn = typeof record.occurredOn === "string" ? record.occurredOn : "";
-  if (!isRealDate(occurredOn)) return { ok: false, error: "Informe uma data válida." };
+  if (!validDate(occurredOn)) return { ok: false, error: "Informe uma data válida." };
   const amountCents = record.amountCents;
-  if (typeof amountCents !== "number" || !Number.isInteger(amountCents) || amountCents <= 0 || amountCents > MAX_CENTS) {
+  if (
+    typeof amountCents !== "number" ||
+    !Number.isInteger(amountCents) ||
+    amountCents <= 0 ||
+    amountCents > MAX_CENTS
+  ) {
     return { ok: false, error: "Informe um valor maior que zero." };
   }
   const status = record.status === "pendente" ? "pendente" : record.status === "pago" ? "pago" : null;
@@ -74,7 +81,9 @@ export function parseEntry(body: unknown): { ok: true; value: EntryInput } | { o
   return { ok: true, value: { kind, description, category, occurredOn, amountCents, status } };
 }
 
-export function parseBudget(body: unknown): { ok: true; value: { category: string; limitCents: number; month: string } } | { ok: false; error: string } {
+export function parseBudget(
+  body: unknown,
+): { ok: true; value: { category: string; limitCents: number; month: string } } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Dados inválidos." };
   const record = body as Record<string, unknown>;
   const month = typeof record.month === "string" ? record.month : "mensal";
@@ -84,18 +93,15 @@ export function parseBudget(body: unknown): { ok: true; value: { category: strin
     return { ok: false, error: "Informe uma categoria de até 40 caracteres." };
   }
   const limitCents = record.limitCents;
-  if (typeof limitCents !== "number" || !Number.isInteger(limitCents) || limitCents < 0 || limitCents > MAX_CENTS) {
+  if (
+    typeof limitCents !== "number" ||
+    !Number.isInteger(limitCents) ||
+    limitCents < 0 ||
+    limitCents > MAX_CENTS
+  ) {
     return { ok: false, error: "Informe um teto válido." };
   }
   return { ok: true, value: { category, limitCents, month } };
-}
-
-function isRealDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  if (year < 2000 || year > 2100) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
 export async function loadMonth(scope: Scope, month: string): Promise<MonthView> {
@@ -118,8 +124,8 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
     ),
     sql<{ month: string; incomeCents: number; expenseCents: number }>(
       `select to_char(occurred_on, 'YYYY-MM') as month,
-              coalesce(sum(amount_cents) filter (where kind = 'income'), 0)::int as "incomeCents",
-              coalesce(sum(amount_cents) filter (where kind = 'expense'), 0)::int as "expenseCents"
+              coalesce(sum(amount_cents) filter (where kind = 'income'), 0) as "incomeCents",
+              coalesce(sum(amount_cents) filter (where kind = 'expense'), 0) as "expenseCents"
        from entries
        where owner = $1 and stage = $2 and occurred_on >= $3::date and occurred_on < $4::date
        group by 1`,
@@ -127,8 +133,8 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
     ),
     sql<{ month: string; incomeCents: number; expenseCents: number }>(
       `select to_char(occurred_on, 'YYYY-MM') as month,
-              coalesce(sum(amount_cents) filter (where kind = 'income'), 0)::int as "incomeCents",
-              coalesce(sum(amount_cents) filter (where kind = 'expense'), 0)::int as "expenseCents"
+              coalesce(sum(amount_cents) filter (where kind = 'income'), 0) as "incomeCents",
+              coalesce(sum(amount_cents) filter (where kind = 'expense'), 0) as "expenseCents"
        from entries
        where owner = $1 and stage = $2 and occurred_on < $3::date
        group by 1
@@ -136,7 +142,7 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
       [scope.owner, scope.stage, bounds.end],
     ),
     sql<{ balance: number }>(
-      `select coalesce(sum(case when kind = 'income' then amount_cents else -amount_cents end), 0)::int as balance
+      `select coalesce(sum(case when kind = 'income' then amount_cents else -amount_cents end), 0) as balance
        from entries
        where owner = $1 and stage = $2 and occurred_on < $3::date`,
       [scope.owner, scope.stage, bounds.start],
@@ -212,6 +218,7 @@ function normalizeEntry(entry: EntryRow): EntryRow {
     amountCents: Number(entry.amountCents),
     status: entry.status === "pendente" ? "pendente" : "pago",
     sample: Boolean(entry.sample),
+    fingerprint: entry.fingerprint ?? undefined,
     occurredOn: String(entry.occurredOn).slice(0, 10),
   };
 }
@@ -221,33 +228,48 @@ export async function createEntry(
   input: EntryInput,
   repeatCount = 1,
 ): Promise<{ error: string; status: number } | { id: string }> {
-  const repeat = Number.isInteger(repeatCount) ? Math.min(12, Math.max(1, repeatCount)) : 1;
-  let firstId = "";
-  for (let index = 0; index < repeat; index += 1) {
-    const occurredOn = index === 0 ? input.occurredOn : addMonthsIso(input.occurredOn, index);
-    const description = repeat > 1 ? `${input.description} (${index + 1}/${repeat})` : input.description;
-    if (description.length > 80) return { error: "A descrição fica longa demais quando se repete.", status: 400 };
-    const room = await monthCount(scope, occurredOn.slice(0, 7));
-    if (room >= MAX_PER_MONTH) return { error: "Um dos meses da repetição já está cheio.", status: 400 };
-    const id = crypto.randomUUID();
-    if (!firstId) firstId = id;
-    await sql(
-      `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)
-       values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, false)`,
-      [
-        id,
-        scope.owner,
-        scope.stage,
-        input.kind,
-        description,
-        input.category,
-        input.amountCents,
-        occurredOn,
-        index === 0 ? input.status : "pendente",
-      ],
+  return withBookLock(scope, async () => {
+    const repeat = Number.isInteger(repeatCount) ? Math.min(12, Math.max(1, repeatCount)) : 1;
+    const batch: { id: string; occurredOn: string; description: string }[] = [];
+    for (let index = 0; index < repeat; index += 1) {
+      const occurredOn = index === 0 ? input.occurredOn : addMonthsIso(input.occurredOn, index);
+      const description = repeat > 1 ? `${input.description} (${index + 1}/${repeat})` : input.description;
+      if (description.length > 80)
+        return { error: "A descrição fica longa demais quando se repete.", status: 400 };
+      if (!validDate(occurredOn)) return { error: "A repetição ultrapassa dezembro de 2100.", status: 400 };
+      const room = await monthCount(scope, occurredOn.slice(0, 7));
+      if (room >= MAX_PER_MONTH) return { error: "Um dos meses da repetição já está cheio.", status: 400 };
+      batch.push({ id: crypto.randomUUID(), occurredOn, description });
+    }
+    for (const [index, { id, occurredOn, description }] of batch.entries()) {
+      await sql(
+        `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)
+         values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, false)`,
+        [
+          id,
+          scope.owner,
+          scope.stage,
+          input.kind,
+          description,
+          input.category,
+          input.amountCents,
+          occurredOn,
+          index === 0 ? input.status : "pendente",
+        ],
+      );
+    }
+    return { id: batch[0].id };
+  });
+}
+
+export function updateStatus(scope: Pick<Scope, "owner" | "stage">, id: string, status: TxStatus) {
+  return withBookLock(scope, async () => {
+    const rows = await sql(
+      "update entries set status=$4, sample=false where id=$1 and owner=$2 and stage=$3 returning id",
+      [id, scope.owner, scope.stage, status],
     );
-  }
-  return { id: firstId };
+    return rows.length > 0;
+  });
 }
 
 export async function updateEntry(
@@ -255,36 +277,57 @@ export async function updateEntry(
   id: string,
   input: EntryInput,
 ): Promise<{ error: string; status: number } | { ok: true }> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Lançamento não encontrado.", status: 404 };
-  const existing = await sql<{ occurredOn: string }>(
-    `select occurred_on::text as "occurredOn" from entries where id = $1 and owner = $2 and stage = $3`,
-    [id, scope.owner, scope.stage],
-  );
-  if (existing.length === 0) return { error: "Lançamento não encontrado.", status: 404 };
-  const nextMonth = input.occurredOn.slice(0, 7);
-  const previousMonth = String(existing[0].occurredOn).slice(0, 7);
-  if (nextMonth !== previousMonth) {
-    const room = await monthCount(scope, nextMonth);
-    if (room >= MAX_PER_MONTH) return { error: "O mês de destino já está cheio.", status: 400 };
-  }
-  await sql(
-    `update entries
-     set kind = $4, description = $5, category = $6, amount_cents = $7, occurred_on = $8::date, status = $9, sample = false
-     where id = $1 and owner = $2 and stage = $3`,
-    [id, scope.owner, scope.stage, input.kind, input.description, input.category, input.amountCents, input.occurredOn, input.status],
-  );
-  return { ok: true };
+  return withBookLock(scope, async () => {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Lançamento não encontrado.", status: 404 };
+    const existing = await sql<{ occurredOn: string }>(
+      `select occurred_on::text as "occurredOn" from entries where id = $1 and owner = $2 and stage = $3`,
+      [id, scope.owner, scope.stage],
+    );
+    if (existing.length === 0) return { error: "Lançamento não encontrado.", status: 404 };
+    const nextMonth = input.occurredOn.slice(0, 7);
+    const previousMonth = String(existing[0].occurredOn).slice(0, 7);
+    if (nextMonth !== previousMonth) {
+      const room = await monthCount(scope, nextMonth);
+      if (room >= MAX_PER_MONTH) return { error: "O mês de destino já está cheio.", status: 400 };
+    }
+    await sql(
+      `update entries
+       set kind = $4, description = $5, category = $6, amount_cents = $7, occurred_on = $8::date, status = $9, sample = false
+       where id = $1 and owner = $2 and stage = $3`,
+      [
+        id,
+        scope.owner,
+        scope.stage,
+        input.kind,
+        input.description,
+        input.category,
+        input.amountCents,
+        input.occurredOn,
+        input.status,
+      ],
+    );
+    return { ok: true };
+  });
 }
 
-export async function deleteEntry(scope: Scope, id: string): Promise<{ error: string; status: number } | { ok: true }> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Lançamento não encontrado.", status: 404 };
-  const rows = await sql<{ id: string }>(
-    `delete from entries where id = $1 and owner = $2 and stage = $3 returning id`,
-    [id, scope.owner, scope.stage],
-  );
-  await sql(`delete from bank_keys where owner = $1 and stage = $2 and entry_id = $3`, [scope.owner, scope.stage, id]);
-  if (rows.length === 0) return { error: "Lançamento não encontrado.", status: 404 };
-  return { ok: true };
+export async function deleteEntry(
+  scope: Scope,
+  id: string,
+): Promise<{ error: string; status: number } | { ok: true }> {
+  return withBookLock(scope, async () => {
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: "Lançamento não encontrado.", status: 404 };
+    const rows = await sql<{ id: string }>(
+      `delete from entries where id = $1 and owner = $2 and stage = $3 returning id`,
+      [id, scope.owner, scope.stage],
+    );
+    await sql(`delete from bank_keys where owner = $1 and stage = $2 and entry_id = $3`, [
+      scope.owner,
+      scope.stage,
+      id,
+    ]);
+    if (rows.length === 0) return { error: "Lançamento não encontrado.", status: 404 };
+    return { ok: true };
+  });
 }
 
 export async function saveBudget(
@@ -310,13 +353,15 @@ export async function saveBudget(
 }
 
 export async function clearSamples(scope: Scope): Promise<void> {
-  await sql(`delete from entries where owner = $1 and stage = $2 and sample`, [scope.owner, scope.stage]);
-  await sql(`delete from budgets where owner = $1 and stage = $2 and sample`, [scope.owner, scope.stage]);
-  await sql(
-    `insert into ledger_flags (owner, stage, seeded) values ($1, $2, true)
-     on conflict (owner, stage) do update set seeded = true`,
-    [scope.owner, scope.stage],
-  );
+  return withBookLock(scope, async () => {
+    await sql(`delete from entries where owner = $1 and stage = $2 and sample`, [scope.owner, scope.stage]);
+    await sql(`delete from budgets where owner = $1 and stage = $2 and sample`, [scope.owner, scope.stage]);
+    await sql(
+      `insert into ledger_flags (owner, stage, seeded) values ($1, $2, true)
+       on conflict (owner, stage) do update set seeded = true`,
+      [scope.owner, scope.stage],
+    );
+  });
 }
 
 async function monthCount(scope: Scope, month: string): Promise<number> {
@@ -339,56 +384,65 @@ export type BookView = {
   entries: FinanceEntry[];
   budgets: { category: string; limitCents: number }[];
   settings: AccumulateSettings;
+  reserveMoves: SavedMove[];
 };
 
 export async function loadBook(scope: Scope): Promise<BookView> {
-  if (!isPublishedApp()) await ensureSamples(scope);
-  const [entries, budgets, settingsRows, sampleRows] = await Promise.all([
-    sql<EntryRow>(
-      `select id, kind, description, category, status, amount_cents as "amountCents", occurred_on::text as "occurredOn", sample
-       from entries
-       where owner = $1 and stage = $2
-       order by occurred_on desc, created_at desc
-       limit 4000`,
-      [scope.owner, scope.stage],
-    ),
-    sql<{ category: string; limitCents: number }>(
-      `select category, limit_cents as "limitCents"
-       from budgets
-       where owner = $1 and stage = $2 and year_month = $3
-       order by category`,
-      [scope.owner, scope.stage, STANDING_MONTH],
-    ),
-    sql<{ enabled: boolean; mode: string; scope: string }>(
-      `select enabled, mode, scope from accumulate_settings where owner = $1 and stage = $2`,
-      [scope.owner, scope.stage],
-    ),
-    sql<{ n: number }>(
-      `select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`,
-      [scope.owner, scope.stage],
-    ),
-  ]);
-  const saved = settingsRows[0];
-  return {
-    viewerName: scope.name,
-    simulated: scope.simulated,
-    hasSamples: Number(sampleRows[0]?.n ?? 0) > 0,
-    entries: entries.map(normalizeEntry),
-    budgets: budgets.map((budget) => ({ category: budget.category, limitCents: Number(budget.limitCents) })),
-    settings: {
-      enabled: saved ? Boolean(saved.enabled) : DEFAULT_SETTINGS.enabled,
-      mode: saved?.mode === "continuous_net" ? "continuous_net" : "positive_only",
-      scope: saved?.scope === "paid_only" ? "paid_only" : "all",
-    },
-  };
+  return transaction(async () => {
+    if (!isPublishedApp()) await ensureSamples(scope);
+    const [entries, budgets, settingsRows, sampleRows, reserveMoves] = await Promise.all([
+      sql<EntryRow>(
+        `select id, kind, description, category, status, amount_cents as "amountCents", occurred_on::text as "occurredOn", sample, k.fingerprint
+         from entries e left join bank_keys k on k.owner=e.owner and k.stage=e.stage and k.entry_id=e.id
+         where e.owner = $1 and e.stage = $2
+         order by occurred_on desc, created_at desc, e.id`,
+        [scope.owner, scope.stage],
+      ),
+      sql<{ category: string; limitCents: number }>(
+        `select category, limit_cents as "limitCents"
+         from budgets
+         where owner = $1 and stage = $2 and year_month = $3
+         order by category`,
+        [scope.owner, scope.stage, STANDING_MONTH],
+      ),
+      sql<{ enabled: boolean; mode: string; scope: string }>(
+        `select enabled, mode, scope from accumulate_settings where owner = $1 and stage = $2`,
+        [scope.owner, scope.stage],
+      ),
+      sql<{ n: number }>(`select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`, [
+        scope.owner,
+        scope.stage,
+      ]),
+      readMoves(scope),
+    ]);
+    const saved = settingsRows[0];
+    return {
+      viewerName: scope.name,
+      simulated: scope.simulated,
+      reserveMoves,
+      hasSamples: Number(sampleRows[0]?.n ?? 0) > 0,
+      entries: entries.map(normalizeEntry),
+      budgets: budgets.map((budget) => ({ category: budget.category, limitCents: Number(budget.limitCents) })),
+      settings: {
+        enabled: saved ? Boolean(saved.enabled) : DEFAULT_SETTINGS.enabled,
+        mode: saved?.mode === "continuous_net" ? "continuous_net" : "positive_only",
+        scope: saved?.scope === "paid_only" ? "paid_only" : "all",
+      },
+    };
+  });
 }
 
-export function parseSettings(body: unknown): { ok: true; value: AccumulateSettings } | { ok: false; error: string } {
+export function parseSettings(
+  body: unknown,
+): { ok: true; value: AccumulateSettings } | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Dados inválidos." };
   const record = body as Record<string, unknown>;
-  const mode: AccumulateMode | null = record.mode === "positive_only" || record.mode === "continuous_net" ? record.mode : null;
-  const scope: AccumulateScope | null = record.scope === "all" || record.scope === "paid_only" ? record.scope : null;
-  if (typeof record.enabled !== "boolean" || !mode || !scope) return { ok: false, error: "Configuração inválida." };
+  const mode: AccumulateMode | null =
+    record.mode === "positive_only" || record.mode === "continuous_net" ? record.mode : null;
+  const scope: AccumulateScope | null =
+    record.scope === "all" || record.scope === "paid_only" ? record.scope : null;
+  if (typeof record.enabled !== "boolean" || !mode || !scope)
+    return { ok: false, error: "Configuração inválida." };
   return { ok: true, value: { enabled: record.enabled, mode, scope } };
 }
 
@@ -402,55 +456,72 @@ export async function saveSettings(scope: Scope, settings: AccumulateSettings): 
 }
 
 export async function clearBook(scope: Scope): Promise<void> {
-  await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
-  await sql(`delete from budgets where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
-  await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
-  await markSeeded(scope);
+  return withBookLock(scope, async () => {
+    await sql("delete from reserve_moves where owner=$1 and stage=$2", [scope.owner, scope.stage]);
+    await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+    await sql(`delete from budgets where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+    await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+    await markSeeded(scope);
+  });
 }
 
 export async function restoreExamples(scope: Scope): Promise<void> {
-  await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
-  await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
-  await sql(`delete from budgets where owner = $1 and stage = $2 and year_month = $3`, [scope.owner, scope.stage, STANDING_MONTH]);
-  await insertExamples(scope);
-  await saveSettings(scope, DEFAULT_SETTINGS);
-  await markSeeded(scope);
+  return withBookLock(scope, async () => {
+    await sql("delete from reserve_moves where owner=$1 and stage=$2", [scope.owner, scope.stage]);
+    await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+    await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+    await sql(`delete from budgets where owner = $1 and stage = $2 and year_month = $3`, [
+      scope.owner,
+      scope.stage,
+      STANDING_MONTH,
+    ]);
+    await insertExamples(scope);
+    await saveSettings(scope, DEFAULT_SETTINGS);
+    await markSeeded(scope);
+  });
 }
 
 export async function replaceBook(
   scope: Scope,
-  entries: EntryInput[],
+  entries: (EntryInput & { fingerprint?: string; sample?: boolean })[],
   budgets: { category: string; limitCents: number }[],
   settings: AccumulateSettings,
+  moves: Move[],
 ): Promise<{ error: string; status: number } | { ok: true }> {
-  if (entries.length > 2000) return { error: "O backup tem lançamentos demais.", status: 400 };
-  await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
-  await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
-  for (const entry of entries) {
-    await sql(
-      `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)
-       values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, false)`,
-      [
-        crypto.randomUUID(),
-        scope.owner,
-        scope.stage,
-        entry.kind,
-        entry.description,
-        entry.category,
-        entry.amountCents,
-        entry.occurredOn,
-        entry.status,
-      ],
-    );
-  }
-  await sql(`delete from budgets where owner = $1 and stage = $2 and year_month = $3`, [scope.owner, scope.stage, STANDING_MONTH]);
-  for (const budget of budgets) {
-    if (budget.limitCents <= 0) continue;
-    await saveBudget(scope, { ...budget, month: STANDING_MONTH });
-  }
-  await saveSettings(scope, settings);
-  await markSeeded(scope);
-  return { ok: true };
+  return withBookLock(scope, async () => {
+    await sql("delete from reserve_moves where owner=$1 and stage=$2", [scope.owner, scope.stage]);
+    await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+    await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
+    for (let offset = 0; offset < entries.length; offset += 500) {
+      const batch = entries.slice(offset, offset + 500).map((row) => ({ ...row, id: crypto.randomUUID() }));
+      const params = [scope.owner, scope.stage, JSON.stringify(batch)];
+      await sql(
+        `insert into entries(id,owner,stage,kind,description,category,amount_cents,occurred_on,status,sample)
+         select x.id,$1,$2,x.kind,x.description,x.category,x."amountCents",x."occurredOn",x.status,coalesce(x.sample,false)
+         from jsonb_to_recordset($3::jsonb) as x(id text,kind text,description text,category text,"amountCents" bigint,"occurredOn" date,status text,sample boolean)`,
+        params,
+      );
+      await sql(
+        `insert into bank_keys(owner,stage,fingerprint,entry_id)
+         select $1,$2,x.fingerprint,x.id from jsonb_to_recordset($3::jsonb) as x(id text,fingerprint text)
+         where x.fingerprint is not null`,
+        params,
+      );
+    }
+    await insertMoves(scope, moves);
+    await sql(`delete from budgets where owner = $1 and stage = $2 and year_month = $3`, [
+      scope.owner,
+      scope.stage,
+      STANDING_MONTH,
+    ]);
+    for (const budget of budgets) {
+      if (budget.limitCents <= 0) continue;
+      await saveBudget(scope, { ...budget, month: STANDING_MONTH });
+    }
+    await saveSettings(scope, settings);
+    await markSeeded(scope);
+    return { ok: true };
+  });
 }
 
 async function ensureSamples(scope: Scope): Promise<void> {
@@ -465,10 +536,10 @@ async function ensureSamples(scope: Scope): Promise<void> {
     [scope.owner, scope.stage],
   );
   if (claimed.length === 0) return;
-  const existing = await sql<{ n: number }>(`select count(*)::int as n from entries where owner = $1 and stage = $2`, [
-    scope.owner,
-    scope.stage,
-  ]);
+  const existing = await sql<{ n: number }>(
+    `select count(*)::int as n from entries where owner = $1 and stage = $2`,
+    [scope.owner, scope.stage],
+  );
   if (Number(existing[0]?.n ?? 0) > 0) return;
   await insertExamples(scope);
 }

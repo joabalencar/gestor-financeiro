@@ -4,12 +4,24 @@ export function isMonthKey(value: string): boolean {
   return MONTH_RE.test(value);
 }
 
-export function currentMonthKey(now = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
+export function todayIso(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
     month: "2-digit",
-  }).format(now);
+    day: "2-digit",
+  }).formatToParts(now);
+  return ["year", "month", "day"].map((k) => parts.find((p) => p.type === k)?.value).join("-");
+}
+
+export function currentMonthKey(now = new Date()): string {
+  return todayIso(now).slice(0, 7);
+}
+
+export function validDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "2000-01-01" || value > "2100-12-31") return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
 }
 
 export function shiftMonth(month: string, delta: number): string {
@@ -45,7 +57,7 @@ export function monthBounds(month: string): { start: string; end: string; yearSt
 export function monthsBetween(start: string, end: string): string[] {
   const months: string[] = [];
   let cursor = start;
-  while (cursor <= end && months.length < 240) {
+  while (cursor <= end && months.length < 1212) {
     months.push(cursor);
     cursor = shiftMonth(cursor, 1);
   }

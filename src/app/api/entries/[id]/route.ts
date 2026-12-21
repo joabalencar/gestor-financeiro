@@ -1,5 +1,5 @@
 import { json, readJson, rejectCrossSite, requireViewer } from "@/lib/guard";
-import { deleteEntry, parseEntry, updateEntry } from "@/lib/ledger";
+import { deleteEntry, parseEntry, updateEntry, updateStatus } from "@/lib/ledger";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -10,10 +10,20 @@ export async function PATCH(request: Request, context: Context) {
   if (viewer instanceof Response) return viewer;
   const body = await readJson(request);
   if (body instanceof Response) return body;
-  const parsed = parseEntry(body);
-  if (!parsed.ok) return json({ error: parsed.error }, 400);
   const { id } = await context.params;
   try {
+    if (
+      body &&
+      typeof body === "object" &&
+      Object.keys(body).length === 1 &&
+      "status" in body &&
+      (body.status === "pago" || body.status === "pendente")
+    ) {
+      const found = await updateStatus({ owner: viewer.sub, stage: viewer.stage }, id, body.status);
+      return found ? json({ ok: true }) : json({ error: "Lançamento não encontrado." }, 404);
+    }
+    const parsed = parseEntry(body);
+    if (!parsed.ok) return json({ error: parsed.error }, 400);
     const result = await updateEntry(
       { owner: viewer.sub, stage: viewer.stage, name: viewer.name, simulated: viewer.simulated },
       id,

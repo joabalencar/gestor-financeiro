@@ -1,829 +1,597 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownUp,
+  CalendarDays,
+  ChartNoAxesCombined,
+  ChartPie,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
+  Eye,
+  EyeOff,
   FileJson,
   FileSpreadsheet,
-  Info,
   Landmark,
-  Pencil,
+  LayoutGrid,
+  List,
+  LogOut,
   Plus,
+  RefreshCw,
   RotateCcw,
-  Search,
   Trash2,
   Upload,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { BankImport } from "@/components/bank-import";
-import { HouseholdGate } from "@/components/household-gate";
-import { InsightPanel } from "@/components/insight-panel";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CashChart } from "./cash-chart";
+import { BankImport } from "./bank-import";
+import { HouseholdGate } from "./household-gate";
+import { Dashboard, Logo, monthNames } from "./dashboard";
+import { EntryDetail, EntryForm, Modal, ReserveForm, type Mutation } from "./finance-forms";
+import { BudgetPanel, MonthlyReport } from "./insight-panel";
+import { emptyFilters, filterEntries, StatementList } from "./statement-list";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { categoriesFor, categoryColor } from "@/lib/categories";
-import {
-  buildMonthlyLedger,
-  DEFAULT_SETTINGS,
-  maskBrlInput,
-  type AccumulateSettings,
-  type FinanceEntry,
-  type TxKind,
-  type TxStatus,
-} from "@/lib/finance";
-import { centsToInput, formatBrl, parseBrlToCents } from "@/lib/money";
-import { currentMonthKey } from "@/lib/months";
+} from "./ui/dropdown-menu";
+import { buildMonthlyLedger, type FinanceEntry } from "@/lib/finance";
+import type { BookView } from "@/lib/ledger";
+import { currentMonthKey, shiftMonth } from "@/lib/months";
+import { inPeriod, summarize } from "@/lib/reserve";
+import { exportBackup, exportCsv } from "@/lib/export-book";
 
-type Book = {
-  viewerName: string;
-  simulated: boolean;
-  hasSamples: boolean;
-  entries: FinanceEntry[];
-  budgets: { category: string; limitCents: number }[];
-  settings: AccumulateSettings;
-};
+const titles = { home: "Visão geral", entries: "Lançamentos", evolution: "Evolução", budget: "Orçamento" };
+type Page = keyof typeof titles;
+type DialogState =
+  | "new"
+  | "edit"
+  | "entry"
+  | "reserve"
+  | "clear"
+  | "reset"
+  | "import"
+  | "period"
+  | "samples"
+  | null;
+type Home = { code: string; householdName: string };
+const icons = { home: LayoutGrid, entries: List, evolution: ChartNoAxesCombined, budget: ChartPie };
 
-type SortField = "date" | "amount";
-const MONTHS = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
-const fieldClass =
-  "field-sizing-fixed h-9 w-full min-w-0 max-w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-xs outline-none transition-colors placeholder:text-slate-400 focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15";
-const labelClass = "block text-xs font-medium text-slate-600";
-const cardClass = "min-w-0 rounded-lg border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]";
+function Picker({ period, choose, close }: { period: string; choose: (ym: string) => void; close: () => void }) {
+  const [year, setYear] = useState(Number((period === "ALL" ? currentMonthKey() : period).slice(0, 4)));
+  return (
+    <Modal title="Escolher período" close={close}>
+      <div className="gf-fields">
+        <label>
+          Ano
+          <select value={year} onChange={(e) => setYear(Number(e.target.value))}>
+            {Array.from({ length: 101 }, (_, i) => (
+              <option key={i}>{2000 + i}</option>
+            ))}
+          </select>
+        </label>
+        <div className="month-grid">
+          {monthNames.map((name, i) => {
+            const value = year + "-" + String(i + 1).padStart(2, "0");
+            return (
+              <button key={value} aria-pressed={value === period} onClick={() => choose(value)}>
+                {name}
+              </button>
+            );
+          })}
+        </div>
+        <button className="gf-submit" onClick={() => choose(currentMonthKey())}>
+          Mês atual
+        </button>
+        <button className="gf-outline" onClick={() => choose("ALL")}>
+          Todos os períodos
+        </button>
+      </div>
+    </Modal>
+  );
+}
 
 export function FinanceApp() {
-  const today = currentMonthKey();
-  const [book, setBook] = useState<Book | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const [month, setMonth] = useState(today.slice(5, 7));
-  const [year, setYear] = useState(today.slice(0, 4));
-  const [settings, setSettings] = useState<AccumulateSettings>(DEFAULT_SETTINGS);
-  const [tab, setTab] = useState<"evolution" | "categories" | "budgets">("evolution");
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("ALL");
-  const [categoryFilter, setCategoryFilter] = useState("ALL");
-  const [statusFilter, setStatusFilter] = useState("ALL");
-  const [sort, setSort] = useState<{ field: SortField; direction: "asc" | "desc" }>({ field: "date", direction: "desc" });
-  const [pending, setPending] = useState(false);
-  const [editing, setEditing] = useState<FinanceEntry | null>(null);
-  const [confirm, setConfirm] = useState<"clear" | "reset" | null>(null);
-  const [bankOpen, setBankOpen] = useState(false);
-  const [needsLogin, setNeedsLogin] = useState(false);
-  const [home, setHome] = useState<{ code: string; householdName: string } | null>(null);
-  const [draft, setDraft] = useState(emptyDraft(today));
-  const fileInput = useRef<HTMLInputElement>(null);
-
-  function reload() {
-    setReloadKey((value) => value + 1);
-  }
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let ignore = false;
-    fetch("/api/book", { signal: controller.signal })
-      .then(async (response) => {
-        const body = (await response.json().catch(() => null)) as Book | { error?: string } | null;
-        if (!response.ok) throw new Error(response.status === 401 ? "auth" : "fail");
-        return body as Book;
-      })
-      .then((payload) => {
-        if (ignore) return;
-        setBook(payload);
-        setSettings(payload.settings);
-        setError(null);
-        setNeedsLogin(false);
-        void fetch("/api/auth")
-          .then(async (response) => (response.ok ? ((await response.json()) as { code?: string; householdName?: string }) : null))
-          .then((session) => {
-            if (ignore) return;
-            setHome(session?.code && session.householdName ? { code: session.code, householdName: session.householdName } : null);
-          })
-          .catch(() => undefined);
-      })
-      .catch((reason: unknown) => {
-        if (ignore || (reason instanceof DOMException && reason.name === "AbortError")) return;
-        const auth = reason instanceof Error && reason.message === "auth";
-        setNeedsLogin(auth);
-        setHome(null);
-        setError(auth ? null : "Não foi possível abrir a planilha.");
-      });
-    return () => {
-      ignore = true;
-      controller.abort();
-    };
-  }, [reloadKey]);
-
-  const selectedYm = month === "ALL" ? "ALL" : `${year}-${month}`;
-  const entries = useMemo(() => book?.entries ?? [], [book]);
-  const budgetMap = useMemo(() => Object.fromEntries((book?.budgets ?? []).map((item) => [item.category, item.limitCents])), [book]);
-  const ledger = useMemo(() => buildMonthlyLedger(entries, settings, selectedYm), [entries, settings, selectedYm]);
-  const years = useMemo(() => {
-    const set = new Set(["2025", "2026", "2027", "2028", year]);
-    for (const entry of entries) set.add(entry.occurredOn.slice(0, 4));
-    return [...set].sort();
-  }, [entries, year]);
-
-  async function saveSettings(next: AccumulateSettings) {
-    setSettings(next);
-    const response = await fetch("/api/settings", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(next),
-    });
-    if (!response.ok) {
-      toast.error("Não foi possível salvar a regra de acúmulo.");
-      reload();
-    }
-  }
-
-  async function submitEntry(event: FormEvent) {
-    event.preventDefault();
-    const amountCents = parseBrlToCents(draft.amount);
-    if (!draft.description.trim() || !draft.occurredOn || amountCents == null) {
-      toast.error("Preencha descrição, data e um valor maior que zero.");
-      return;
-    }
-    setPending(true);
-    try {
-      const payload = {
-        kind: draft.kind,
-        description: draft.description.trim(),
-        category: draft.category,
-        occurredOn: draft.occurredOn,
-        amountCents,
-        status: draft.status,
-        repeatCount: editing ? 1 : Number(draft.repeat),
-      };
-      const response = await fetch(editing ? `/api/entries/${editing.id}` : "/api/entries", {
-        method: editing ? "PATCH" : "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = (await response.json().catch(() => null)) as { error?: string } | null;
-      if (!response.ok) throw new Error(body?.error || "Não foi possível salvar.");
-      toast.success(editing ? "Lançamento atualizado." : Number(draft.repeat) > 1 ? `${draft.repeat} lançamentos criados nos próximos meses.` : "Lançamento adicionado à planilha.");
-      setEditing(null);
-      setDraft(emptyDraft(selectedYm === "ALL" ? today : `${selectedYm}-11`));
-      reload();
-    } catch (reason) {
-      toast.error(reason instanceof Error ? reason.message : "Não foi possível salvar.");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function toggleStatus(entry: FinanceEntry) {
-    const status: TxStatus = entry.status === "pago" ? "pendente" : "pago";
-    const response = await fetch(`/api/entries/${entry.id}`, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...entry, status }),
-    });
-    if (!response.ok) toast.error("Não foi possível mudar o status.");
-    else {
-      toast.success(status === "pago" ? "Marcado como pago." : "Marcado como pendente.");
-      reload();
-    }
-  }
-
-  async function removeEntry(id: string) {
-    const response = await fetch(`/api/entries/${id}`, { method: "DELETE" });
-    if (!response.ok) toast.error("Não foi possível excluir.");
-    else {
-      toast.success("Lançamento excluído.");
-      reload();
-    }
-  }
-
-  async function saveBudget(category: string, limitCents: number) {
-    const response = await fetch("/api/budgets", {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ category, limitCents, month: "mensal" }),
-    });
-    if (!response.ok) toast.error("Não foi possível salvar a meta.");
-    else {
-      toast.success(`Meta de ${category} salva.`);
-      reload();
-    }
-  }
-
-  async function clearAll() {
-    setPending(true);
-    const response = await fetch("/api/book", { method: "DELETE" });
-    setPending(false);
-    setConfirm(null);
-    if (!response.ok) toast.error("Não foi possível zerar a planilha.");
-    else {
-      toast.success("Planilha zerada.");
-      reload();
-    }
-  }
-
-  async function restore() {
-    setPending(true);
-    const response = await fetch("/api/examples", { method: "POST" });
-    setPending(false);
-    setConfirm(null);
-    if (!response.ok) toast.error("Não foi possível restaurar os exemplos.");
-    else {
-      setMonth("12");
-      setYear("2026");
-      toast.success("Exemplos restaurados, de outubro a dezembro de 2026.");
-      reload();
-    }
-  }
-
-  function exportCsv() {
-    if (filtered.length === 0) {
-      toast.error("Nenhum lançamento no período para exportar.");
-      return;
-    }
-    const rows = filtered.map((entry) => [entry.occurredOn.split("-").reverse().join("/"), csv(entry.description), csv(entry.category), entry.kind === "income" ? "Receita" : "Despesa", entry.status === "pago" ? "Pago/Recebido" : "Pendente", ((entry.kind === "expense" ? -entry.amountCents : entry.amountCents) / 100).toFixed(2).replace(".", ",")].join(";"));
-    download(`\uFEFF${["Data;Descrição;Categoria;Tipo;Status;Valor (R$)", ...rows].join("\r\n")}`, `planilha_financeira_${selectedYm === "ALL" ? "geral" : selectedYm}.csv`, "text/csv;charset=utf-8");
-    toast.success("CSV exportado.");
-  }
-
-  function exportJson() {
-    const payload = {
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      transactions: entries.map((entry) => ({
-        type: entry.kind === "income" ? "receita" : "despesa",
-        date: entry.occurredOn,
-        description: entry.description,
-        category: entry.category,
-        status: entry.status,
-        amount: entry.amountCents / 100,
-      })),
-      budgets: Object.fromEntries(Object.entries(budgetMap).map(([category, cents]) => [category, cents / 100])),
-      accumulateSettings: settings,
-    };
-    download(JSON.stringify(payload, null, 2), `backup_gestor_financeiro_${new Date().toISOString().slice(0, 10)}.json`, "application/json");
-    toast.success("Backup JSON baixado.");
-  }
-
-  async function importJson(file: File) {
-    const text = await file.text();
-    const response = await fetch("/api/import", { method: "POST", headers: { "content-type": "application/json" }, body: text });
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    if (!response.ok) toast.error(body?.error || "Arquivo JSON inválido.");
-    else {
-      toast.success("Backup JSON importado.");
-      reload();
-    }
-  }
-
-  function stepMonth(delta: number) {
-    if (month === "ALL") {
-      setMonth("12");
-      setYear("2026");
-      return;
-    }
-    let nextMonth = Number(month) + delta;
-    let nextYear = Number(year);
-    if (nextMonth > 12) {
-      nextMonth = 1;
-      nextYear += 1;
-    } else if (nextMonth < 1) {
-      nextMonth = 12;
-      nextYear -= 1;
-    }
-    setMonth(String(nextMonth).padStart(2, "0"));
-    setYear(String(nextYear));
-  }
-
-  function startEdit(entry: FinanceEntry) {
-    setEditing(entry);
-    setDraft({ kind: entry.kind, description: entry.description, category: entry.category, occurredOn: entry.occurredOn, amount: centsToInput(entry.amountCents), status: entry.status, repeat: "1" });
-    document.getElementById("novo-lancamento")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }
-
-  const filtered = entries
-    .filter((entry) => {
-      if (selectedYm !== "ALL" && !entry.occurredOn.startsWith(selectedYm)) return false;
-      if (search && !entry.description.toLowerCase().includes(search.toLowerCase())) return false;
-      if (typeFilter !== "ALL" && entry.kind !== typeFilter) return false;
-      if (categoryFilter !== "ALL" && entry.category !== categoryFilter) return false;
-      if (statusFilter !== "ALL" && entry.status !== statusFilter) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      const compared = sort.field === "date" ? a.occurredOn.localeCompare(b.occurredOn) : a.amountCents - b.amountCents;
-      return sort.direction === "asc" ? compared : -compared;
-    });
-
-  const kpis = kpiFor(ledger, selectedYm, settings);
-  const categories = [...new Set([...categoriesFor("income"), ...categoriesFor("expense")])];
-  const hasFilters = search !== "" || typeFilter !== "ALL" || categoryFilter !== "ALL" || statusFilter !== "ALL";
-
-  async function leaveHome() {
-    await fetch("/api/auth", { method: "DELETE" });
+  const [book, setBook] = useState<BookView | null>(null);
+  const [home, setHome] = useState<Home | null>(null);
+  const [login, setLogin] = useState(false);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const [page, setPage] = useState<Page>("home");
+  const [period, setPeriod] = useState(() => currentMonthKey());
+  const [hidden, setHidden] = useState(false);
+  const [dialog, setDialog] = useState<DialogState>(null);
+  const [chosen, setChosen] = useState<FinanceEntry | null>(null);
+  const [filters, setFilters] = useState(emptyFilters);
+  const [bank, setBank] = useState(false);
+  const [backup, setBackup] = useState<File | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const reload = () => setVersion((i) => i + 1);
+  const close = () => {
+    setDialog(null);
+    setChosen(null);
+    setBackup(null);
+  };
+  const signOut = () => {
+    setLogin(true);
     setBook(null);
     setHome(null);
-    setNeedsLogin(true);
+    close();
+    setFilters(emptyFilters);
+    setPage("home");
+    setPeriod(currentMonthKey());
+    setBank(false);
+  };
+  useEffect(() => {
+    if (login) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    async function open() {
+      try {
+        const res = await fetch("/api/book", { signal, cache: "no-store" });
+        if (signal.aborted) return;
+        if (res.status === 401) {
+          signOut();
+          return;
+        }
+        if (!res.ok) throw new Error();
+        const data: BookView = await res.json();
+        if (signal.aborted) return;
+        setBook(data);
+        setError("");
+        const session = await fetch("/api/auth", { signal, cache: "no-store" }).catch(() => null);
+        const who = session?.ok ? await session.json().catch(() => null) : null;
+        if (!signal.aborted) setHome(who?.code ? who : null);
+      } catch {
+        if (!signal.aborted) setError("Não foi possível atualizar a planilha.");
+      }
+    }
+    void open();
+    return () => controller.abort();
+  }, [version, login]);
+  useEffect(() => {
+    function sync() {
+      if (!login && !dialog && !bank && !lock.current) reload();
+    }
+    window.addEventListener("focus", sync);
+    return () => window.removeEventListener("focus", sync);
+  }, [login, dialog, bank]);
+  const mutate: Mutation = async (path, method, body, message, newPeriod) => {
+    if (lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    try {
+      const res = await fetch(path, {
+        method,
+        headers: { "content-type": "application/json" },
+        body: body == null ? undefined : body instanceof File ? body : JSON.stringify(body),
+      });
+      if (res.status === 401) {
+        signOut();
+        return false;
+      }
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (res.status === 409) reload();
+        throw new Error(data?.error ?? "Não foi possível salvar.");
+      }
+      close();
+      if (path === "/api/auth") {
+        signOut();
+        return true;
+      }
+      if (newPeriod) setPeriod(newPeriod);
+      if (path === "/api/examples" || path === "/api/book" || path === "/api/import") navigate("home");
+      toast.success(message);
+      reload();
+      return true;
+    } catch (e) {
+      toast.error(
+        e instanceof TypeError
+          ? "Sem conexão. Confira os dados antes de tentar novamente."
+          : e instanceof Error
+            ? e.message
+            : "Não foi possível salvar.",
+      );
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+  function navigate(next: Page, due = false) {
+    setPage(next);
+    setFilters(due ? { ...emptyFilters, kind: "expense", status: "pendente" } : emptyFilters);
+    window.scrollTo({ top: 0, behavior: "instant" });
   }
-
-  if (!book && needsLogin) return <HouseholdGate onReady={reload} />;
-
-  if (!book && !error) {
+  function showEntry(entry: FinanceEntry) {
+    setChosen(entry);
+    setDialog("entry");
+  }
+  function choose(ym: string) {
+    setPeriod(ym);
+    close();
+  }
+  const entries = useMemo(() => book?.entries.filter((e) => inPeriod(e.occurredOn, period)) ?? [], [book, period]);
+  const moves = useMemo(
+    () => book?.reserveMoves.filter((e) => inPeriod(e.occurredOn, period)) ?? [],
+    [book, period],
+  );
+  const ledger = useMemo(
+    () => (book ? buildMonthlyLedger(book.entries, book.settings, period) : []),
+    [book, period],
+  );
+  const filtered = useMemo(() => filterEntries(entries, filters), [entries, filters]);
+  if (login)
     return (
-      <div className="min-h-full bg-slate-100">
-        <TopBar />
-        <main className="mx-auto max-w-7xl px-4 py-16 text-sm text-slate-500 sm:px-6">Carregando o painel…</main>
-      </div>
+      <HouseholdGate
+        onReady={() => {
+          setLogin(false);
+          setError("");
+          reload();
+        }}
+      />
     );
-  }
-  if (!book && error) {
+  if (!book)
     return (
-      <div className="min-h-full bg-slate-100">
-        <TopBar />
-        <main className="mx-auto flex max-w-lg flex-col gap-4 px-4 py-16">
-          <p className="text-slate-700">{error}</p>
-          <Button type="button" className="w-fit bg-blue-700 text-white hover:bg-blue-800" onClick={reload}>Tentar de novo</Button>
+      <div className="gf-app">
+        <div className="upper">
+          <div className="mast">
+            <Logo />
+          </div>
+        </div>
+        <main className="deskbody">
+          <p role="status">{error || "Carregando o painel…"}</p>
+          {error && (
+            <button className="primary" onClick={reload}>
+              Tentar de novo
+            </button>
+          )}
         </main>
       </div>
     );
-  }
-
-  const footIncome = filtered.filter((entry) => entry.kind === "income").reduce((sum, entry) => sum + entry.amountCents, 0);
-  const footExpense = filtered.filter((entry) => entry.kind === "expense").reduce((sum, entry) => sum + entry.amountCents, 0);
-  const footNet = footIncome - footExpense;
-
+  const g = summarize(entries, book.reserveMoves, period);
+  const budgets = Object.fromEntries(book.budgets.map((b) => [b.category, b.limitCents]));
+  const all = period === "ALL";
+  const month = monthNames[Number(period.slice(5)) - 1] ?? "";
+  const shared = { period, book, busy, close, mutate, hidden };
+  const navLink = (key: Page, mobile = false) => {
+    const Icon = icons[key];
+    return (
+      <button key={key} aria-current={page === key ? "page" : undefined} onClick={() => navigate(key)}>
+        {mobile && <Icon className="gi" />}
+        {key === "home" ? "Início" : key === "entries" && mobile ? "Extrato" : titles[key]}
+      </button>
+    );
+  };
+  const reportRows = page === "entries" ? filtered : entries;
+  const initials =
+    book.viewerName
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((n) => n[0])
+      .join("")
+      .toUpperCase() || "GF";
+  const confirm =
+    dialog === "clear" || dialog === "reset" || dialog === "import" || dialog === "samples"
+      ? {
+          clear: {
+            title: "Zerar a planilha?",
+            message: "Isso apaga os lançamentos, os limites e a reserva de toda a conta.",
+            action: "Zerar planilha",
+            url: "/api/book",
+            method: "DELETE",
+            result: "Planilha zerada.",
+          },
+          reset: {
+            title: "Restaurar exemplos?",
+            message:
+              "A demonstração de outubro a dezembro de 2026 substituirá os lançamentos, a reserva, os limites e as regras da conta.",
+            action: "Restaurar exemplos",
+            url: "/api/examples",
+            method: "POST",
+            result: "Exemplos restaurados.",
+          },
+          import: {
+            title: "Importar backup?",
+            message:
+              "O arquivo " +
+              backup?.name +
+              " substituirá todos os lançamentos, limites, regras e movimentações da reserva. Backups da versão anterior não contêm reserva e deixam esse saldo em zero.",
+            action: "Importar e substituir",
+            url: "/api/import",
+            method: "POST",
+            result: "Backup restaurado.",
+          },
+          samples: {
+            title: "Remover os exemplos?",
+            message: "Só os lançamentos e limites marcados como demonstração serão removidos.",
+            action: "Remover exemplos",
+            url: "/api/samples",
+            method: "DELETE",
+            result: "Exemplos removidos.",
+          },
+        }[dialog]
+      : null;
   return (
-    <div className="min-h-full bg-slate-100 text-slate-900">
-      <TopBar viewer={book?.viewerName} simulated={book?.simulated} home={home} onLeave={() => void leaveHome()} />
-
-      <div className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 md:flex-row md:items-center md:justify-between">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">Painel financeiro</p>
-            <h1 className="text-lg font-semibold tracking-tight text-slate-900">{periodLabel(selectedYm)}</h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex h-9 items-center rounded-md border border-slate-300 bg-white shadow-xs">
-              <button type="button" aria-label="Mês anterior" onClick={() => stepMonth(-1)} className="flex h-full w-8 items-center justify-center border-r border-slate-200 text-slate-600 hover:bg-slate-50">
-                <ChevronLeft className="size-4" />
-              </button>
-              <select aria-label="Selecionar mês" value={month} onChange={(event) => setMonth(event.target.value)} className="h-full bg-transparent px-2 text-sm font-medium text-slate-800 outline-none">
-                <option value="ALL">Todos os períodos</option>
-                {MONTHS.map((name, index) => <option key={name} value={String(index + 1).padStart(2, "0")}>{name}</option>)}
-              </select>
-              <select aria-label="Selecionar ano" value={year} disabled={month === "ALL"} onChange={(event) => setYear(event.target.value)} className="h-full border-l border-slate-200 bg-transparent px-2 text-sm font-medium text-slate-800 outline-none disabled:text-slate-300">
-                {years.map((item) => <option key={item}>{item}</option>)}
-              </select>
-              <button type="button" aria-label="Próximo mês" onClick={() => stepMonth(1)} className="flex h-full w-8 items-center justify-center border-l border-slate-200 text-slate-600 hover:bg-slate-50">
-                <ChevronRight className="size-4" />
-              </button>
-            </div>
+    <div className="gf-app">
+      <header className="upper">
+        <div className="mast">
+          <Logo />
+          <nav className="navdesk" aria-label="Principal">
+            {(Object.keys(titles) as Page[]).map((p) => navLink(p))}
+          </nav>
+          <div className="profile">
+            <button
+              className="eye"
+              aria-pressed={hidden}
+              aria-label={hidden ? "Mostrar valores" : "Ocultar valores"}
+              onClick={() => setHidden(!hidden)}
+            >
+              {hidden ? <EyeOff className="gi" /> : <Eye className="gi" />}
+            </button>
+            <span className="vline" />
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button type="button" variant="outline" className="h-9 border-slate-300 px-3 text-slate-700" />}>
-                <Download className="size-4" />Exportar<ChevronDown className="size-3.5 text-slate-400" />
+              <DropdownMenuTrigger render={<button aria-label="Conta, dados e exportação" className="account" />}>
+                <span className="avatar">{initials}</span>
+                <span className="family">
+                  {home ? "Minha família" : book.simulated ? "Conta local" : book.viewerName}
+                </span>
+                <ChevronDown className="gi gsmall" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem onClick={exportCsv}><FileSpreadsheet className="size-4" />Planilha do período (CSV)</DropdownMenuItem>
-                <DropdownMenuItem onClick={exportJson}><FileJson className="size-4" />Backup completo (JSON)</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button type="button" variant="outline" className="h-9 border-slate-300 px-3 text-slate-700" />}>
-                Dados<ChevronDown className="size-3.5 text-slate-400" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem onClick={() => setBankOpen(true)}><Landmark className="size-4" />Importar extrato do banco</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => fileInput.current?.click()}><Upload className="size-4" />Importar backup JSON</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setConfirm("reset")}><RotateCcw className="size-4" />Restaurar exemplos</DropdownMenuItem>
+              <DropdownMenuContent align="end" className="gf-menu w-64">
+                <div className="px-2 py-2 text-sm font-semibold wrap-anywhere">
+                  {book.viewerName}
+                  {home && (
+                    <p className="mt-1 text-xs font-normal text-slate-600">
+                      {home.householdName} · {home.code}
+                    </p>
+                  )}
+                </div>
+                {home && (
+                  <DropdownMenuItem
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(home.code);
+                        toast.success("Código copiado.");
+                      } catch {
+                        toast.error("Copie o código exibido na conta.");
+                      }
+                    }}
+                  >
+                    <Copy />
+                    Copiar código da família
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={reload}>
+                  <RefreshCw />
+                  Atualizar dados
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onClick={() => setConfirm("clear")}><Trash2 className="size-4" />Zerar planilha</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setBank(true)}>
+                  <Landmark />
+                  Importar extrato do banco
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    if (!reportRows.length) return toast.error("Nenhum lançamento para exportar.");
+                    exportCsv(reportRows, period);
+                  }}
+                >
+                  <FileSpreadsheet />
+                  Exportar {page === "entries" ? "seleção" : "período"} (CSV)
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => exportBackup(book)}>
+                  <FileJson />
+                  Backup completo (JSON)
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => input.current?.click()}>
+                  <Upload />
+                  Importar backup JSON
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  render={<a href="/downloads/GestorFinanceiro.apk" download="GestorFinanceiro.apk" />}
+                >
+                  <Download />
+                  Baixar aplicativo Android
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => setDialog("reset")}>
+                  <RotateCcw />
+                  Restaurar exemplos
+                </DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onClick={() => setDialog("clear")}>
+                  <Trash2 />
+                  Zerar planilha
+                </DropdownMenuItem>
+                {home && (
+                  <DropdownMenuItem onClick={() => void mutate("/api/auth", "DELETE", null, "")}>
+                    <LogOut />
+                    Sair da conta
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
-            <input ref={fileInput} type="file" accept="application/json,.json" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importJson(file); event.target.value = ""; }} />
-            <BankImport open={bankOpen} onOpenChange={setBankOpen} onImported={reload} />
           </div>
         </div>
-      </div>
-
-      <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-5 sm:px-6">
-        {book?.hasSamples ? (
-          <div className="flex flex-col gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-900 sm:flex-row sm:items-center sm:justify-between">
-            <span className="flex items-start gap-2"><Info className="mt-0.5 size-4 shrink-0 text-blue-700" />Você está vendo dados de demonstração (outubro a dezembro de 2026).</span>
-            <Button type="button" variant="outline" size="sm" className="self-start border-blue-200 bg-white text-blue-800 hover:bg-blue-100 sm:self-auto" onClick={() => setConfirm("clear")}>Zerar e começar</Button>
+      </header>
+      <input
+        hidden
+        type="file"
+        accept=".json,application/json"
+        ref={input}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) {
+            setBackup(file);
+            setDialog("import");
+          }
+        }}
+      />
+      <main className="deskbody">
+        <div className="titlebar">
+          <h1>{titles[page]}</h1>
+          <div className="monthbox">
+            <button
+              disabled={period === "2000-01"}
+              aria-label="Mês anterior"
+              onClick={() => choose(all ? currentMonthKey() : shiftMonth(period, -1))}
+            >
+              <ChevronLeft className="gi gsmall" />
+            </button>
+            <button className="monthtrigger" aria-label="Escolher mês e ano" onClick={() => setDialog("period")}>
+              <strong>
+                <CalendarDays className="gi gsmall" />
+                <span className="fulldate">{all ? "Todos os períodos" : month + " " + period.slice(0, 4)}</span>
+                <span className="shortdate">{all ? "Todos" : month.slice(0, 3) + " " + period.slice(0, 4)}</span>
+              </strong>
+            </button>
+            <button
+              disabled={period === "2100-12"}
+              aria-label="Próximo mês"
+              onClick={() => choose(all ? currentMonthKey() : shiftMonth(period, 1))}
+            >
+              <ChevronRight className="gi gsmall" />
+            </button>
           </div>
-        ) : null}
-
-        <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5" aria-label="Resumo financeiro">
-          <Kpi label="Entradas" value={formatBrl(kpis.incomeAll)} foot={<><span>{kpis.incomeCount} {kpis.incomeCount === 1 ? "receita" : "receitas"}</span><span>Recebido {formatBrl(kpis.incomePaid)}</span></>} accent="bg-emerald-600" />
-          <Kpi label="Saídas" value={formatBrl(kpis.expenseAll)} foot={<><span>{kpis.committed}% da receita</span><span>Pago {formatBrl(kpis.expensePaid)}</span></>} accent="bg-red-600" />
-          <Kpi
-            label="Resultado do mês"
-            value={formatBrl(kpis.monthNet)}
-            valueClass={kpis.monthNet < 0 ? "text-red-700" : "text-slate-900"}
-            foot={<span className={kpis.monthNet > 0 ? "font-medium text-emerald-700" : kpis.monthNet < 0 ? "font-medium text-red-700" : ""}>{kpis.monthNet > 0 ? "Superávit" : kpis.monthNet < 0 ? "Déficit" : "Neutro"}</span>}
-            accent="bg-blue-700"
+          <button className="primary" onClick={() => setDialog("new")}>
+            <Plus className="gi" />
+            Novo lançamento
+          </button>
+        </div>
+        {error && (
+          <div className="gf-banner" role="alert">
+            {error}
+            <button className="textact" onClick={reload}>
+              Atualizar
+            </button>
+          </div>
+        )}
+        {book.hasSamples && (
+          <div className="gf-banner">
+            Dados de demonstração · Out a Dez de 2026
+            <button className="textact" onClick={() => setDialog("samples")}>
+              Remover exemplos
+            </button>
+          </div>
+        )}
+        {page === "home" && (
+          <Dashboard
+            period={period}
+            entries={entries}
+            moves={moves}
+            summary={g}
+            hidden={hidden}
+            openEntry={showEntry}
+            openMove={() => setDialog("reserve")}
+            showList={(due) => navigate("entries", due)}
+            showEvolution={() => navigate("evolution")}
           />
-          <Kpi label="Saldo anterior" value={formatBrl(kpis.carried)} valueClass={kpis.carried < 0 ? "text-red-700" : "text-slate-900"} foot={<span>{settings.enabled ? (selectedYm === "ALL" ? "Visão consolidada" : "Transportado dos meses anteriores") : "Acúmulo desativado"}</span>} accent="bg-slate-400" />
-          <div className="col-span-2 flex min-w-0 flex-col justify-between rounded-lg bg-slate-900 p-4 text-white shadow-sm xl:col-span-1">
-            <p className="text-[11px] font-semibold tracking-wider text-slate-300 uppercase">Saldo positivo acumulado</p>
-            <p className={`mt-2 text-2xl font-semibold tracking-tight tabular-nums ${kpis.accumulated < 0 ? "text-red-300" : "text-white"}`}>{formatBrl(kpis.accumulated)}</p>
-            <p className="mt-3 border-t border-white/10 pt-2.5 text-xs text-slate-300 tabular-nums">
-              <span className={kpis.delta >= 0 ? "font-medium text-emerald-300" : "font-medium text-red-300"}>{kpis.delta >= 0 ? "+" : ""}{formatBrl(kpis.delta)}</span> no período
-            </p>
-          </div>
-        </section>
-
-        <section className={`${cardClass} px-4 py-3`} aria-label="Regra de acúmulo">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-3">
-              <button type="button" role="switch" aria-checked={settings.enabled} aria-label="Ativar acúmulo automático entre meses" onClick={() => void saveSettings({ ...settings, enabled: !settings.enabled })} className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${settings.enabled ? "bg-blue-700" : "bg-slate-300"}`}>
-                <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${settings.enabled ? "left-4.5" : "left-0.5"}`} />
-              </button>
-              <div>
-                <p className="text-sm font-medium text-slate-900">Acúmulo automático entre meses</p>
-                <p className="text-xs text-slate-500">{settings.enabled ? "O saldo de cada mês é transportado para o seguinte." : "Cada mês é avaliado de forma isolada."}</p>
-              </div>
-            </div>
-            <div className={`grid min-w-0 gap-2 sm:grid-cols-2 lg:w-[34rem] ${settings.enabled ? "" : "pointer-events-none opacity-50"}`}>
-              <label className={labelClass}>
-                <span className="sr-only">Regra de acúmulo</span>
-                <select aria-label="Regra de acúmulo" value={settings.mode} onChange={(event) => void saveSettings({ ...settings, mode: event.target.value as AccumulateSettings["mode"] })} className={fieldClass}>
-                  <option value="positive_only">Somar apenas meses positivos</option>
-                  <option value="continuous_net">Saldo líquido contínuo</option>
-                </select>
-              </label>
-              <label className={labelClass}>
-                <span className="sr-only">Status considerado</span>
-                <select aria-label="Status considerado" value={settings.scope} onChange={(event) => void saveSettings({ ...settings, scope: event.target.value as AccumulateSettings["scope"] })} className={fieldClass}>
-                  <option value="all">Pagos e pendentes</option>
-                  <option value="paid_only">Somente pagos e recebidos</option>
-                </select>
-              </label>
-            </div>
-          </div>
-        </section>
-
-        <section className="grid min-w-0 items-start gap-5 lg:grid-cols-12">
-          <form id="novo-lancamento" onSubmit={submitEntry} className={`${cardClass} scroll-mt-4 lg:col-span-5 xl:col-span-4`}>
-            <CardHeader
-              title={editing ? "Editar lançamento" : "Novo lançamento"}
-              subtitle={editing ? "Altere os campos e salve." : "Registre uma receita ou despesa."}
-              action={editing ? <button type="button" className="text-xs font-medium text-blue-700 hover:underline" onClick={() => { setEditing(null); setDraft(emptyDraft(selectedYm === "ALL" ? today : `${selectedYm}-11`)); }}>Cancelar</button> : null}
-            />
-            <div className="space-y-4 p-4">
-              <div className="grid grid-cols-2 rounded-md border border-slate-300 bg-slate-50 p-0.5" role="radiogroup" aria-label="Tipo de lançamento">
-                <KindButton active={draft.kind === "income"} dot="bg-emerald-600" onClick={() => setDraft({ ...draft, kind: "income", category: categoriesFor("income")[0] })}>Receita</KindButton>
-                <KindButton active={draft.kind === "expense"} dot="bg-red-600" onClick={() => setDraft({ ...draft, kind: "expense", category: categoriesFor("expense")[0] })}>Despesa</KindButton>
-              </div>
-              <label className={labelClass}>Descrição<input value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} maxLength={80} required placeholder="Ex.: salário, aluguel, plantão" className={`${fieldClass} mt-1.5`} /></label>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className={labelClass}>Valor (R$)<input value={draft.amount} inputMode="decimal" onChange={(event) => setDraft({ ...draft, amount: maskBrlInput(event.target.value) })} placeholder="0,00" required className={`${fieldClass} mt-1.5 text-right font-medium tabular-nums`} /></label>
-                <label className={labelClass}>Data<input type="date" required value={draft.occurredOn} onChange={(event) => setDraft({ ...draft, occurredOn: event.target.value })} className={`${fieldClass} mt-1.5`} /></label>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <label className={labelClass}>Categoria<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })} className={`${fieldClass} mt-1.5`}>{categoriesFor(draft.kind).map((item) => <option key={item}>{item}</option>)}</select></label>
-                <label className={labelClass}>Status<select value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as TxStatus })} className={`${fieldClass} mt-1.5`}><option value="pago">Pago / Recebido</option><option value="pendente">Pendente</option></select></label>
-              </div>
-              {editing ? null : (
-                <label className={labelClass}>Recorrência
-                  <select value={draft.repeat} onChange={(event) => setDraft({ ...draft, repeat: event.target.value })} className={`${fieldClass} mt-1.5`}>
-                    <option value="1">Lançamento único</option>
-                    {[2, 3, 4, 5, 6, 9, 12].map((count) => <option key={count} value={count}>Repetir por {count} meses{count === 12 ? " (1 ano)" : ""}</option>)}
-                  </select>
-                </label>
-              )}
-            </div>
-            <div className="border-t border-slate-200 bg-slate-50 px-4 py-3">
-              <Button type="submit" disabled={pending} className="h-9 w-full bg-blue-700 text-white hover:bg-blue-800"><Plus className="size-4" />{editing ? "Salvar alterações" : "Adicionar lançamento"}</Button>
-            </div>
-          </form>
-          <div className="min-w-0 lg:col-span-7 xl:col-span-8">
-            <InsightPanel
-              tab={tab}
-              onTab={setTab}
-              ledger={ledger}
-              selectedYm={selectedYm}
-              entries={entries}
-              budgets={budgetMap}
-              ruleLabel={!settings.enabled ? "Acúmulo desativado" : settings.mode === "positive_only" ? "Somente meses positivos" : "Saldo líquido contínuo"}
-              onPickMonth={(ym) => { setYear(ym.slice(0, 4)); setMonth(ym.slice(5, 7)); }}
-              onBudget={saveBudget}
-            />
-          </div>
-        </section>
-
-        <section className={`${cardClass} overflow-hidden`} aria-label="Planilha de lançamentos">
-          <CardHeader
-            title="Lançamentos"
-            subtitle={`${periodLabel(selectedYm)} · ${filtered.length} ${filtered.length === 1 ? "registro" : "registros"}`}
-            action={<span className="hidden text-xs text-slate-500 md:inline">Clique no status para alternar entre pago e pendente.</span>}
+        )}
+        {page === "entries" && (
+          <StatementList
+            key={period}
+            period={period}
+            entries={entries}
+            filtered={filtered}
+            filters={filters}
+            setFilters={setFilters}
+            open={showEntry}
+            hidden={hidden}
+            busy={busy}
+            toggle={(e) =>
+              void mutate(
+                "/api/entries/" + e.id,
+                "PATCH",
+                { status: e.status === "pago" ? "pendente" : "pago" },
+                "Status atualizado.",
+              )
+            }
           />
-          <div className="grid gap-2 border-b border-slate-200 px-4 py-3 md:grid-cols-12">
-            <div className="relative md:col-span-4">
-              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por descrição" aria-label="Buscar por descrição" className={`${fieldClass} pl-9`} />
-            </div>
-            <select aria-label="Filtrar por tipo" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} className={`${fieldClass} md:col-span-2`}><option value="ALL">Todos os tipos</option><option value="income">Receitas</option><option value="expense">Despesas</option></select>
-            <select aria-label="Filtrar por categoria" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} className={`${fieldClass} md:col-span-3`}><option value="ALL">Todas as categorias</option>{categories.map((item) => <option key={item}>{item}</option>)}</select>
-            <div className="flex gap-2 md:col-span-3">
-              <select aria-label="Filtrar por status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className={fieldClass}><option value="ALL">Todos os status</option><option value="pago">Pagos e recebidos</option><option value="pendente">Pendentes</option></select>
-              <Button type="button" variant="outline" disabled={!hasFilters} aria-label="Limpar filtros" className="h-9 w-9 shrink-0 border-slate-300 p-0" onClick={() => { setSearch(""); setTypeFilter("ALL"); setCategoryFilter("ALL"); setStatusFilter("ALL"); }}><X className="size-4" /></Button>
-            </div>
-          </div>
-
-          {filtered.length === 0 ? (
-            <div className="px-4 py-14 text-center">
-              <p className="text-sm font-medium text-slate-700">Nenhum lançamento encontrado</p>
-              <p className="mt-1 text-xs text-slate-500">{hasFilters ? "Ajuste ou limpe os filtros." : "Use o formulário para registrar o primeiro lançamento deste período."}</p>
-            </div>
-          ) : (
-            <>
-              <div className="hidden overflow-x-auto md:block">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                    <tr>
-                      <th className="px-4 py-2.5"><SortButton active={sort.field === "date"} onClick={() => toggleSort(sort, setSort, "date")}>Data</SortButton></th>
-                      <th className="px-4 py-2.5">Descrição</th>
-                      <th className="px-4 py-2.5">Categoria</th>
-                      <th className="px-4 py-2.5">Tipo</th>
-                      <th className="px-4 py-2.5">Status</th>
-                      <th className="px-4 py-2.5 text-right"><SortButton active={sort.field === "amount"} onClick={() => toggleSort(sort, setSort, "amount")} alignRight>Valor</SortButton></th>
-                      <th className="w-24 px-4 py-2.5 text-right"><span className="sr-only">Ações</span></th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filtered.map((entry) => {
-                      const income = entry.kind === "income";
-                      return (
-                        <tr key={entry.id} className="group hover:bg-slate-50">
-                          <td className="px-4 py-2.5 whitespace-nowrap text-slate-500 tabular-nums">{formatDate(entry.occurredOn)}</td>
-                          <td className="px-4 py-2.5 font-medium text-slate-900">{entry.description}</td>
-                          <td className="px-4 py-2.5"><CategoryLabel category={entry.category} /></td>
-                          <td className="px-4 py-2.5 text-slate-600">{income ? "Receita" : "Despesa"}</td>
-                          <td className="px-4 py-2.5"><StatusButton entry={entry} onToggle={toggleStatus} /></td>
-                          <td className={`px-4 py-2.5 text-right font-medium whitespace-nowrap tabular-nums ${income ? "text-emerald-700" : "text-red-700"}`}>{income ? "" : "−"}{formatBrl(entry.amountCents)}</td>
-                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                            <RowActions entry={entry} onEdit={startEdit} onDelete={removeEntry} />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <ul className="divide-y divide-slate-100 md:hidden">
-                {filtered.map((entry) => {
-                  const income = entry.kind === "income";
-                  return (
-                    <li key={entry.id} className="flex flex-col gap-2 px-4 py-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium text-slate-900">{entry.description}</p>
-                          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-500"><span className="tabular-nums">{formatDate(entry.occurredOn)}</span><span aria-hidden>·</span><CategoryLabel category={entry.category} /></p>
-                        </div>
-                        <p className={`shrink-0 text-sm font-semibold tabular-nums ${income ? "text-emerald-700" : "text-red-700"}`}>{income ? "" : "−"}{formatBrl(entry.amountCents)}</p>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <StatusButton entry={entry} onToggle={toggleStatus} />
-                        <RowActions entry={entry} onEdit={startEdit} onDelete={removeEntry} />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-
-          <div className="grid gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3 text-sm tabular-nums sm:grid-cols-3">
-            <p className="flex justify-between gap-2 sm:block"><span className="text-slate-500">Entradas </span><strong className="font-semibold text-emerald-700">{formatBrl(footIncome)}</strong></p>
-            <p className="flex justify-between gap-2 sm:block sm:text-center"><span className="text-slate-500">Saídas </span><strong className="font-semibold text-red-700">{formatBrl(footExpense)}</strong></p>
-            <p className="flex justify-between gap-2 sm:block sm:text-right"><span className="text-slate-500">Saldo </span><strong className={`font-semibold ${footNet < 0 ? "text-red-700" : "text-slate-900"}`}>{formatBrl(footNet)}</strong></p>
-          </div>
-        </section>
-
-        <footer className="pb-4 text-center text-xs text-slate-400">Gestor Financeiro Pessoal · valores em reais (BRL)</footer>
-      </main>
-
-      <Dialog open={confirm != null} onOpenChange={(open) => { if (!open) setConfirm(null); }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{confirm === "clear" ? "Zerar a planilha?" : "Restaurar os exemplos?"}</DialogTitle>
-            <DialogDescription>
-              {confirm === "clear"
-                ? "Todos os lançamentos e metas serão apagados para você começar do zero. Esta ação não pode ser desfeita."
-                : "Os lançamentos atuais serão substituídos pela demonstração de outubro a dezembro de 2026."}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setConfirm(null)}>Cancelar</Button>
-            {confirm === "reset" ? (
-              <Button type="button" className="bg-blue-700 text-white hover:bg-blue-800" disabled={pending} onClick={() => void restore()}>Restaurar exemplos</Button>
+        )}
+        {page === "evolution" && (
+          <>
+            {!all && <CashChart period={period} entries={entries} moves={moves} hidden={hidden} />}
+            {hidden ? (
+              <div className="pnl nada">Valores ocultos</div>
             ) : (
-              <Button type="button" className="bg-red-700! text-white! hover:bg-red-800!" disabled={pending} onClick={() => void clearAll()}>Zerar planilha</Button>
+              <MonthlyReport
+                ledger={ledger}
+                settings={book.settings}
+                selectedYm={period}
+                busy={busy}
+                save={(settings) => void mutate("/api/settings", "PUT", settings, "Regra salva.")}
+                onPickMonth={(ym) => {
+                  choose(ym);
+                  navigate("home");
+                }}
+              />
             )}
-          </div>
-        </DialogContent>
-      </Dialog>
+          </>
+        )}
+        {page === "budget" && (
+          <BudgetPanel
+            entries={entries}
+            months={all ? Math.max(1, ledger.length) : 1}
+            budgets={budgets}
+            hidden={hidden}
+            busy={busy}
+            save={(category, limitCents) =>
+              mutate("/api/budgets", "PUT", { category, limitCents, month: "mensal" }, "Limite atualizado.")
+            }
+          />
+        )}
+      </main>
+      <nav className="bottom" aria-label="Navegação no celular">
+        {navLink("home", true)}
+        {navLink("entries", true)}
+        <button className="add" aria-label="Novo lançamento" onClick={() => setDialog("new")}>
+          <Plus className="gi" />
+        </button>
+        {navLink("evolution", true)}
+        {navLink("budget", true)}
+      </nav>
+      <BankImport open={bank} onOpenChange={setBank} onImported={reload} />
+      {dialog === "period" && <Picker period={period} choose={choose} close={close} />}
+      {dialog === "reserve" && <ReserveForm {...shared} />}
+      {dialog === "entry" && chosen && <EntryDetail {...shared} entry={chosen} edit={() => setDialog("edit")} />}
+      {(dialog === "new" || dialog === "edit") && (
+        <EntryForm {...shared} entry={dialog === "edit" ? chosen : null} />
+      )}
+      {confirm && (
+        <Modal title={confirm.title} description={confirm.message} close={close} busy={busy}>
+          <button className="gf-outline" onClick={() => exportBackup(book)}>
+            <Download size={16} />
+            Baixar backup antes de continuar
+          </button>
+          <button
+            className="gf-submit danger"
+            disabled={busy}
+            onClick={() =>
+              void mutate(
+                confirm.url,
+                confirm.method,
+                dialog === "import" ? backup : null,
+                confirm.result,
+                dialog === "reset" ? "2026-12" : undefined,
+              )
+            }
+          >
+            {busy ? "Aguarde…" : confirm.action}
+          </button>
+          <button className="gf-outline" disabled={busy} onClick={close}>
+            Cancelar
+          </button>
+        </Modal>
+      )}
     </div>
   );
-}
-
-function TopBar({ viewer, simulated, home, onLeave }: { viewer?: string; simulated?: boolean; home?: { code: string; householdName: string } | null; onLeave?: () => void }) {
-  return (
-    <header className="bg-slate-900 pt-[env(safe-area-inset-top)] text-white">
-      <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-3 sm:h-14 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:py-0 sm:px-6">
-        <div className="flex min-w-0 items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-blue-700 text-sm font-bold">GF</span>
-            <div className="min-w-0 leading-tight">
-              <p className="truncate text-sm font-semibold sm:hidden">Gestor</p>
-              <p className="hidden truncate text-sm font-semibold sm:block">Gestor Financeiro Pessoal</p>
-              <p className="hidden truncate text-xs text-slate-400 sm:block">{home ? `${home.householdName} · ${home.code}` : "Controle de receitas, despesas e reserva"}</p>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <InstallButton />
-            {viewer ? (
-              <>
-                {simulated ? <span className="rounded border border-white/15 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-300 uppercase">Prévia</span> : null}
-                <span className="hidden truncate text-xs text-slate-300 sm:inline">{viewer}</span>
-                <span className="flex size-7 items-center justify-center rounded-full bg-white/10 text-[11px] font-semibold text-white">{initials(viewer)}</span>
-                {home && onLeave ? (
-                  <button type="button" onClick={onLeave} className="rounded border border-white/15 px-2 py-1 text-[11px] font-medium text-slate-200">
-                    Sair
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-        </div>
-        {home ? <p className="truncate text-xs text-slate-300 sm:hidden">{home.householdName} · {home.code}</p> : null}
-      </div>
-    </header>
-  );
-}
-
-function InstallButton() {
-  return (
-    <a
-      href="/downloads/GestorFinanceiro.apk"
-      download="GestorFinanceiro.apk"
-      className="rounded-md border border-white/20 px-2.5 py-1 text-xs font-medium text-white hover:bg-white/10"
-      onClick={() => toast.success("O arquivo vai para a pasta Downloads. De lá, compartilhe pelo WhatsApp.")}
-    >
-      Baixar
-    </a>
-  );
-}
-
-function CardHeader({ title, subtitle, action }: { title: string; subtitle?: string; action?: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-      <div className="min-w-0">
-        <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
-        {subtitle ? <p className="mt-0.5 truncate text-xs text-slate-500">{subtitle}</p> : null}
-      </div>
-      {action}
-    </div>
-  );
-}
-
-function Kpi({ label, value, valueClass = "text-slate-900", foot, accent }: { label: string; value: string; valueClass?: string; foot: ReactNode; accent: string }) {
-  return (
-    <div className={`${cardClass} relative flex flex-col justify-between overflow-hidden p-3.5 sm:p-4`}>
-      <span className={`absolute inset-x-0 top-0 h-0.5 ${accent}`} aria-hidden />
-      <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">{label}</p>
-      <p className={`mt-2 text-lg font-semibold tracking-tight tabular-nums sm:text-2xl ${valueClass}`}>{value}</p>
-      <div className="mt-3 flex flex-col gap-0.5 border-t border-slate-100 pt-2.5 text-xs text-slate-500 tabular-nums sm:flex-row sm:items-center sm:justify-between sm:gap-2">{foot}</div>
-    </div>
-  );
-}
-
-function KindButton({ active, dot, onClick, children }: { active: boolean; dot: string; onClick: () => void; children: string }) {
-  return (
-    <button type="button" role="radio" aria-checked={active} onClick={onClick} className={`flex h-8 items-center justify-center gap-2 rounded text-sm font-medium transition-colors ${active ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200" : "text-slate-500 hover:text-slate-800"}`}>
-      <span className={`size-2 rounded-full ${active ? dot : "bg-slate-300"}`} />
-      {children}
-    </button>
-  );
-}
-
-function CategoryLabel({ category }: { category: string }) {
-  return (
-    <span className="inline-flex items-center gap-1.5 text-slate-600">
-      <span className="size-2 rounded-sm" style={{ backgroundColor: categoryColor(category) }} />
-      {category}
-    </span>
-  );
-}
-
-function StatusButton({ entry, onToggle }: { entry: FinanceEntry; onToggle: (entry: FinanceEntry) => void }) {
-  const paid = entry.status === "pago";
-  const label = paid ? (entry.kind === "income" ? "Recebido" : "Pago") : "Pendente";
-  return (
-    <button
-      type="button"
-      onClick={() => onToggle(entry)}
-      title={paid ? "Marcar como pendente" : "Marcar como pago"}
-      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-xs font-medium transition-colors ${paid ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100" : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}
-    >
-      <span className={`size-1.5 rounded-full ${paid ? "bg-emerald-600" : "bg-amber-500"}`} />
-      {label}
-    </button>
-  );
-}
-
-function RowActions({ entry, onEdit, onDelete }: { entry: FinanceEntry; onEdit: (entry: FinanceEntry) => void; onDelete: (id: string) => void }) {
-  return (
-    <span className="inline-flex gap-1">
-      <button type="button" aria-label={`Editar ${entry.description}`} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800" onClick={() => onEdit(entry)}><Pencil className="size-4" /></button>
-      <button type="button" aria-label={`Excluir ${entry.description}`} className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700" onClick={() => onDelete(entry.id)}><Trash2 className="size-4" /></button>
-    </span>
-  );
-}
-
-function SortButton({ active, onClick, children, alignRight }: { active: boolean; onClick: () => void; children: string; alignRight?: boolean }) {
-  return (
-    <button type="button" onClick={onClick} className={`inline-flex items-center gap-1 uppercase hover:text-slate-800 ${alignRight ? "flex-row-reverse" : ""} ${active ? "text-slate-800" : ""}`}>
-      {children}
-      <ArrowDownUp className={`size-3 ${active ? "text-blue-700" : "text-slate-400"}`} />
-    </button>
-  );
-}
-
-function kpiFor(ledger: ReturnType<typeof buildMonthlyLedger>, selectedYm: string, settings: AccumulateSettings) {
-  let incomeAll = 0, incomePaid = 0, incomeCount = 0, expenseAll = 0, expensePaid = 0, monthNet = 0, carried = 0, accumulated = 0, previous = 0;
-  if (selectedYm === "ALL") {
-    for (const row of ledger) {
-      incomeAll += row.incomeAll;
-      incomePaid += row.incomePaid;
-      incomeCount += row.incomeCount;
-      expenseAll += row.expenseAll;
-      expensePaid += row.expensePaid;
-    }
-    monthNet = settings.scope === "paid_only" ? incomePaid - expensePaid : incomeAll - expenseAll;
-    accumulated = ledger.at(-1)?.accumulatedBalance ?? 0;
-    previous = ledger.length > 1 ? ledger[ledger.length - 2].accumulatedBalance : 0;
-  } else {
-    const index = ledger.findIndex((row) => row.ym === selectedYm);
-    if (index !== -1) {
-      const current = ledger[index];
-      incomeAll = current.incomeAll;
-      incomePaid = current.incomePaid;
-      incomeCount = current.incomeCount;
-      expenseAll = current.expenseAll;
-      expensePaid = current.expensePaid;
-      monthNet = current.netEffective;
-      carried = current.carriedBalance;
-      accumulated = current.accumulatedBalance;
-      previous = index > 0 ? ledger[index - 1].accumulatedBalance : 0;
-    }
-  }
-  return { incomeAll, incomePaid, incomeCount, expenseAll, expensePaid, monthNet, carried, accumulated, delta: accumulated - previous, committed: incomeAll > 0 ? Math.round((expenseAll / incomeAll) * 100) : 0 };
-}
-
-function emptyDraft(date: string) {
-  return { kind: "expense" as TxKind, description: "", category: categoriesFor("expense")[0], occurredOn: date.length === 7 ? `${date}-11` : date, amount: "", status: "pago" as TxStatus, repeat: "1" };
-}
-
-function periodLabel(ym: string): string {
-  if (ym === "ALL") return "Todos os períodos";
-  const [year, month] = ym.split("-");
-  return `${MONTHS[Number(month) - 1]} de ${year}`;
-}
-
-function formatDate(iso: string): string {
-  return iso.split("-").reverse().join("/");
-}
-
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase() || "?";
-}
-
-function toggleSort(sort: { field: SortField; direction: "asc" | "desc" }, setSort: (value: { field: SortField; direction: "asc" | "desc" }) => void, field: SortField) {
-  if (sort.field === field) setSort({ field, direction: sort.direction === "asc" ? "desc" : "asc" });
-  else setSort({ field, direction: "desc" });
-}
-
-function csv(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`;
-}
-
-function download(content: string, filename: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
 }
