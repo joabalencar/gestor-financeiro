@@ -2,8 +2,16 @@ import { clearSessionCookie, createHousehold, enterHousehold, readSession, revok
 import { json, rejectCrossSite, readJson } from "@/lib/guard";
 
 function safeDetail(error: unknown): string {
+  const names = [
+    "DATABASE_URL",
+    "DATABASE_URL_UNPOOLED",
+    "POSTGRES_URL",
+    "POSTGRES_PRISMA_URL",
+    "POSTGRES_URL_NON_POOLING",
+    "NEON_DATABASE_URL",
+  ].filter((name) => (process.env[name] ?? "").trim() !== "");
   const message = error instanceof Error ? error.message : "erro desconhecido";
-  return message.replace(/postgres(?:ql)?:\/\/\S+/gi, "[banco]").slice(0, 240);
+  return `${message} | vars: ${names.join(",") || "nenhuma"}`.replace(/postgres(?:ql)?:\/\/\S+/gi, "[banco]").slice(0, 240);
 }
 
 export async function GET(request: Request) {
