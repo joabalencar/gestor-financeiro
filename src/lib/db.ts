@@ -3,9 +3,22 @@ import { PGlite } from "@electric-sql/pglite";
 import { AsyncLocalStorage } from "node:async_hooks";
 import pg from "pg";
 
-const databaseUrl = process.env.DATABASE_URL?.trim() ?? "";
 const published = (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
 const cache = globalThis as unknown as { dbPool?: pg.Pool; dbLocal?: Promise<PGlite> };
+
+function connectionString(): string {
+  for (const name of [
+    "DATABASE_URL",
+    "POSTGRES_URL",
+    "POSTGRES_PRISMA_URL",
+    "DATABASE_URL_UNPOOLED",
+    "POSTGRES_URL_NON_POOLING",
+  ]) {
+    const value = process.env[name]?.trim() ?? "";
+    if (value) return value;
+  }
+  return "";
+}
 
 export function isPublishedApp(): boolean {
   return published;
@@ -15,6 +28,7 @@ type Query = <T>(text: string, params: unknown[]) => Promise<T[]>;
 const transactionQuery = new AsyncLocalStorage<Query>();
 
 async function database() {
+  const databaseUrl = connectionString();
   if (databaseUrl !== "") {
     const local = /localhost|127\.0\.0\.1/.test(databaseUrl);
     cache.dbPool ??= new pg.Pool({
@@ -24,7 +38,7 @@ async function database() {
     });
     return cache.dbPool;
   }
-  if ((published || process.env.VERCEL) && !buildingLocal()) {
+  if (published && !buildingLocal()) {
     throw new Error("DATABASE_URL is not set: declare the database in cursor-app.json and publish again");
   }
   cache.dbLocal ??= startLocal().catch((error: unknown) => {
@@ -85,7 +99,8 @@ function buildingLocal() {
 }
 
 async function startLocal(): Promise<PGlite> {
-  const db = new PGlite(buildingLocal() ? undefined : ".pglite");
+  const dataDir = buildingLocal() ? undefined : process.env.VERCEL ? "/tmp/gestor-pglite" : ".pglite";
+  const db = new PGlite(dataDir);
   try {
     await db.exec("create table if not exists schema_migrations (name text primary key)");
     const done = new Set(
