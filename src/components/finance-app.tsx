@@ -643,7 +643,13 @@ export function FinanceApp() {
         {navLink("evolution", true)}
         {navLink("budget", true)}
       </nav>
-      <BankImport entries={shown.entries} open={bank} onOpenChange={setBank} onImported={reload} />
+      <BankImport
+        moves={shown.reserveMoves}
+        entries={shown.entries}
+        open={bank}
+        onOpenChange={setBank}
+        onImported={reload}
+      />
       {dialog === "period" && <Picker period={period} choose={choose} close={close} />}
       {dialog === "pocket" && <PocketForm {...shared} />}
       {dialog === "reserve" && <ReserveForm {...shared} />}

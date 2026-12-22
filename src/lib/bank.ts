@@ -1,3 +1,7 @@
+import { ACCOUNT } from "./pocket";
+import { AUTO_NAME, openingPlan, type Opening } from "./opening";
+import { readMoves } from "./reserve-store";
+import type { FinanceEntry } from "./finance";
 import { special } from "./pocket";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql, withBookLock } from "@/lib/db";
@@ -26,7 +30,8 @@ export async function knownFingerprints(scope: Scope, fingerprints: string[]): P
 export async function importMovements(
   scope: Scope,
   rows: ParsedMovement[],
-): Promise<{ imported: number; skipped: number; error?: string }> {
+  pdf?: Opening,
+): Promise<{ imported: number; skipped: number; error?: string; adjusted?: boolean }> {
   return withBookLock(scope, async () => {
     let skipped = 0;
     const seen = await knownFingerprints(
@@ -59,6 +64,65 @@ export async function importMovements(
         return { imported: 0, skipped, error: "Um mês excede 2.000 lançamentos. Revise a seleção." };
       counts.set(month, used + 1);
       batch.push(row);
+    }
+    let adjusted = false;
+    if (pdf) {
+      const entries = await sql<FinanceEntry>(
+        `select e.id,kind,description,category,status,amount_cents as "amountCents",occurred_on::text as "occurredOn",k.fingerprint from entries e left join bank_keys k on k.owner=e.owner and k.stage=e.stage and k.entry_id=e.id where e.owner=$1 and e.stage=$2 and (occurred_on<=$3::date or category=$4)`,
+        [scope.owner, scope.stage, pdf.end, ACCOUNT],
+      );
+      const plan = openingPlan(
+        pdf,
+        entries.map((e) => ({ ...e, amountCents: Number(e.amountCents) })),
+        await readMoves(scope),
+        batch,
+      );
+      if (plan.action === "block")
+        return {
+          imported: 0,
+          skipped,
+          error:
+            "Há um saldo inicial posterior. Confira a abertura e as movimentações anteriores antes de continuar.",
+        };
+      if (plan.remove) {
+        await sql("delete from bank_keys where owner=$1 and stage=$2 and entry_id=$3", [
+          scope.owner,
+          scope.stage,
+          plan.remove,
+        ]);
+        await sql("delete from entries where owner=$1 and stage=$2 and id=$3", [
+          scope.owner,
+          scope.stage,
+          plan.remove,
+        ]);
+        adjusted = true;
+      }
+      if (plan.write) {
+        const id = crypto.randomUUID();
+        await sql(
+          `insert into entries(id,owner,stage,kind,description,category,amount_cents,occurred_on,status,sample) values($1,$2,$3,$4,$5,$6,$7,$8::date,'pago',false)`,
+          [
+            id,
+            scope.owner,
+            scope.stage,
+            pdf.opening < 0 ? "expense" : "income",
+            AUTO_NAME,
+            ACCOUNT,
+            Math.abs(pdf.opening),
+            pdf.start,
+          ],
+        );
+        const key = createHash("sha256")
+          .update("inter-opening:" + pdf.start + ":" + pdf.opening)
+          .digest("hex");
+        await sql("insert into bank_keys(owner,stage,fingerprint,entry_id) values($1,$2,$3,$4)", [
+          scope.owner,
+          scope.stage,
+          key,
+          id,
+        ]);
+        adjusted = true;
+      }
     }
     let imported = 0;
     for (const row of batch) {
@@ -104,7 +168,7 @@ export async function importMovements(
       seen.add(row.fingerprint);
       imported += 1;
     }
-    return { imported, skipped };
+    return { imported, skipped, adjusted };
   });
 }
 

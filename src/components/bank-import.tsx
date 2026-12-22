@@ -8,23 +8,27 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { categoriesFor } from "@/lib/categories";
 import { formatBrl } from "@/lib/money";
 
+import { openingPlan, type Opening } from "@/lib/opening";
+import type { Move } from "@/lib/reserve";
 import type { FinanceEntry } from "@/lib/finance";
 import type { ParsedMovement } from "@/lib/statement";
 import { reconcile } from "@/lib/reconcile";
 import { PIG, REFUND, label, signed } from "@/lib/pocket";
 type PreviewRow = ReturnType<typeof reconcile>[number];
 export function BankImport({
+  moves,
   entries,
   open,
   onOpenChange,
   onImported,
 }: {
+  moves: Move[];
   entries: FinanceEntry[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImported: () => void;
 }) {
-  const [check, setCheck] = useState<{ opening: number; closing: number } | null>(null);
+  const [check, setCheck] = useState<(Opening & { closing: number }) | null>(null);
   const [tab, setTab] = useState<"file" | "api">("file");
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [reading, setReading] = useState(false);
@@ -51,6 +55,9 @@ export function BankImport({
 
   const chosen = rows.filter((row) => row.selected && !row.duplicate);
 
+  const plan = check ? openingPlan(check, entries, moves, chosen) : null;
+  const correcting = plan?.action === "create" || plan?.action === "replace";
+  const disabled = saving || plan?.action === "block" || (!chosen.length && !correcting);
   async function readFile(file: File) {
     setCheck(null);
     setReading(true);
@@ -85,12 +92,14 @@ export function BankImport({
           body.rows.reduce((n, e) => n + signed(e), pdf.opening) !== pdf.closing
         )
           throw Error("A soma do PDF diverge do saldo. Use OFX ou CSV.");
-        setCheck({ opening: pdf.opening, closing: pdf.closing });
+        setCheck({ start: pdf.start, end: pdf.end, opening: pdf.opening, closing: pdf.closing });
       }
       setRows(reconcile(body.rows, entries));
       const fresh = body.rows.filter((row) => !row.duplicate).length;
       toast.success(
-        fresh === 0 ? "Esses lançamentos já estão na planilha." : `${fresh} lançamentos novos no extrato.`,
+        fresh === 0
+          ? "Movimentos já registrados. Confira o saldo inicial."
+          : `${fresh} lançamentos novos no extrato.`,
       );
     } catch (err) {
       toast.error(
@@ -104,20 +113,23 @@ export function BankImport({
   }
 
   async function commit() {
-    if (chosen.length === 0) return;
+    if (disabled) return;
     const ids = chosen.map((e) => e.matchId).filter(Boolean);
     if (new Set(ids).size !== ids.length)
       return toast.error("Revise os vínculos repetidos antes de confirmar.");
     setSaving(true);
     let imported = 0;
     let skipped = 0;
+    let adjusted = false;
     try {
-      for (let offset = 0; offset < chosen.length; offset += 400) {
-        const slice = chosen.slice(offset, offset + 400);
+      const size = check ? 2000 : 400;
+      for (let offset = 0; offset < Math.max(1, chosen.length); offset += size) {
+        const slice = chosen.slice(offset, offset + size);
         const response = await fetch("/api/bank/import", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
+            pdf: check ?? undefined,
             rows: slice.map((row) => ({
               occurredOn: row.occurredOn,
               description: row.description,
@@ -132,8 +144,10 @@ export function BankImport({
         const body = (await response.json().catch(() => null)) as {
           error?: string;
           imported?: number;
+          adjusted?: boolean;
           skipped?: number;
         } | null;
+        adjusted ||= !!body?.adjusted;
         imported += body?.imported ?? 0;
         skipped += body?.skipped ?? 0;
         if (!response.ok || body?.error) {
@@ -145,7 +159,15 @@ export function BankImport({
           return;
         }
       }
-      toast.success(`${imported} lançamentos gravados${skipped > 0 ? `. ${skipped} já existiam.` : "."}`);
+      toast.success(
+        [
+          adjusted ? "Saldo inicial atualizado." : "",
+          imported ? imported + " lançamentos gravados." : "",
+          skipped ? skipped + " já existiam." : "",
+          !adjusted && !imported ? "Nenhum valor duplicado." : "",
+        ].join(" "),
+      );
+      setCheck(null);
       setRows([]);
       onImported();
       onOpenChange(false);
@@ -244,6 +266,39 @@ export function BankImport({
                       PDF conferido · Início {formatBrl(check.opening)} · Final {formatBrl(check.closing)}
                     </div>
                   )}
+                  {plan && check && (
+                    <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2" role="status">
+                      <strong>Abertura em {check.start.split("-").reverse().join("/")}</strong>
+                      {plan.action === "create" && (
+                        <p className="text-blue-800">
+                          Ao confirmar, o Gestor incluirá {formatBrl(check.opening)} uma única vez no saldo da
+                          conta, fora das receitas e despesas.
+                        </p>
+                      )}
+                      {plan.action === "replace" && (
+                        <p className="text-blue-800">
+                          O histórico anterior confere. A abertura automática posterior será substituída pelo
+                          histórico deste extrato.
+                        </p>
+                      )}
+                      {plan.action === "keep" && (
+                        <p>Saldo já contemplado. Nenhuma abertura será adicionada.</p>
+                      )}
+                      {plan.action === "review" && (
+                        <p className="text-amber-800">
+                          O histórico registra {formatBrl(plan.balance)}. A diferença de{" "}
+                          {formatBrl(check.opening - plan.balance)} não será lançada. Revise em Conferir
+                          saldos.
+                        </p>
+                      )}
+                      {plan.action === "block" && (
+                        <p className="text-amber-800">
+                          Há um saldo inicial posterior. Confira os lançamentos selecionados e a abertura
+                          antes de importar este período.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div>
                     Variação da conta na seleção {formatBrl(chosen.reduce((n, e) => n + signed(e), 0))}
                   </div>
@@ -332,10 +387,14 @@ export function BankImport({
                     );
                   })}
                 </div>
-                <Button type="button" disabled={saving || chosen.length === 0} onClick={() => void commit()}>
+                <Button type="button" disabled={disabled} onClick={() => void commit()}>
                   {saving
                     ? "Lançando…"
-                    : `Lançar ${chosen.length} ${chosen.length === 1 ? "movimento" : "movimentos"}`}
+                    : correcting
+                      ? chosen.length
+                        ? "Confirmar saldo e lançamentos"
+                        : "Atualizar apenas saldo inicial"
+                      : `Lançar ${chosen.length} ${chosen.length === 1 ? "movimento" : "movimentos"}`}
                 </Button>
               </>
             ) : (
