@@ -1,3 +1,4 @@
+import { label } from "./pocket";
 import type { BookView } from "./ledger";
 import type { FinanceEntry } from "./finance";
 import { todayIso } from "./months";
@@ -24,7 +25,7 @@ export function exportCsv(rows: FinanceEntry[], period: string) {
       e.occurredOn.split("-").reverse().join("/"),
       textCell(e.description),
       textCell(e.category),
-      e.kind === "income" ? "Receita" : "Despesa",
+      label(e),
       e.status === "pago" ? "Pago/Recebido" : "Pendente",
       ((e.kind === "expense" ? -e.amountCents : e.amountCents) / 100).toFixed(2).replace(".", ","),
     ].join(";"),

@@ -8,29 +8,23 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { categoriesFor } from "@/lib/categories";
 import { formatBrl } from "@/lib/money";
 
-type Kind = "income" | "expense";
-
-type PreviewRow = {
-  occurredOn: string;
-  description: string;
-  amountCents: number;
-  kind: Kind;
-  category: string;
-  fingerprint: string;
-  externalId?: string;
-  duplicate: boolean;
-  selected: boolean;
-};
-
+import type { FinanceEntry } from "@/lib/finance";
+import type { ParsedMovement } from "@/lib/statement";
+import { reconcile } from "@/lib/reconcile";
+import { PIG, REFUND, label, signed } from "@/lib/pocket";
+type PreviewRow = ReturnType<typeof reconcile>[number];
 export function BankImport({
+  entries,
   open,
   onOpenChange,
   onImported,
 }: {
+  entries: FinanceEntry[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImported: () => void;
 }) {
+  const [check, setCheck] = useState<{ opening: number; closing: number } | null>(null);
   const [tab, setTab] = useState<"file" | "api">("file");
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [reading, setReading] = useState(false);
@@ -43,7 +37,9 @@ export function BankImport({
     if (!open) return;
     let ignore = false;
     fetch("/api/bank/token")
-      .then(async (response) => (response.ok ? ((await response.json()) as { prefix?: string | null }) : null))
+      .then(async (response) =>
+        response.ok ? ((await response.json()) as { prefix?: string | null }) : null,
+      )
       .then((body) => {
         if (!ignore && body) setPrefix(body.prefix ?? null);
       })
@@ -56,13 +52,20 @@ export function BankImport({
   const chosen = rows.filter((row) => row.selected && !row.duplicate);
 
   async function readFile(file: File) {
+    setCheck(null);
     setReading(true);
     setRows([]);
     try {
+      if (file.size > 12_000_000) throw Error("Divida o extrato em períodos menores.");
       const buffer = await file.arrayBuffer();
       const head = new TextDecoder("utf-8").decode(buffer.slice(0, 240));
       const charset = /1252|latin1|iso-8859-1/i.test(head) ? "windows-1252" : "utf-8";
-      const text = new TextDecoder(charset).decode(buffer);
+      const pdf =
+        head.startsWith("%PDF-") || file.name.toLowerCase().endsWith(".pdf")
+          ? await (await import("@/lib/inter-pdf")).interPdf(buffer)
+          : null;
+      const raw = pdf?.text ?? new TextDecoder(charset).decode(buffer);
+      const text = !pdf && raw.includes("�") ? new TextDecoder("windows-1252").decode(buffer) : raw;
       const response = await fetch("/api/bank/preview", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -70,19 +73,31 @@ export function BankImport({
       });
       const body = (await response.json().catch(() => null)) as {
         error?: string;
-        rows?: Omit<PreviewRow, "selected">[];
+        rows?: (ParsedMovement & { duplicate: boolean })[];
       } | null;
       if (!response.ok || !body?.rows) {
         toast.error(body?.error ?? "Não foi possível ler o extrato.");
         return;
       }
-      setRows(body.rows.map((row) => ({ ...row, selected: !row.duplicate })));
+      if (pdf) {
+        if (
+          body.rows.length !== pdf.count ||
+          body.rows.reduce((n, e) => n + signed(e), pdf.opening) !== pdf.closing
+        )
+          throw Error("A soma do PDF diverge do saldo. Use OFX ou CSV.");
+        setCheck({ opening: pdf.opening, closing: pdf.closing });
+      }
+      setRows(reconcile(body.rows, entries));
       const fresh = body.rows.filter((row) => !row.duplicate).length;
       toast.success(
         fresh === 0 ? "Esses lançamentos já estão na planilha." : `${fresh} lançamentos novos no extrato.`,
       );
-    } catch {
-      toast.error("Não foi possível ler o arquivo.");
+    } catch (err) {
+      toast.error(
+        err instanceof Error && /PDF|Divida/.test(err.message)
+          ? err.message
+          : "Não foi possível ler o arquivo. Use um PDF textual do Inter sem senha, OFX ou CSV.",
+      );
     } finally {
       setReading(false);
     }
@@ -90,6 +105,9 @@ export function BankImport({
 
   async function commit() {
     if (chosen.length === 0) return;
+    const ids = chosen.map((e) => e.matchId).filter(Boolean);
+    if (new Set(ids).size !== ids.length)
+      return toast.error("Revise os vínculos repetidos antes de confirmar.");
     setSaving(true);
     let imported = 0;
     let skipped = 0;
@@ -107,6 +125,7 @@ export function BankImport({
               kind: row.kind,
               category: row.category,
               externalId: row.externalId,
+              matchId: row.matchId,
             })),
           }),
         });
@@ -119,7 +138,8 @@ export function BankImport({
         skipped += body?.skipped ?? 0;
         if (!response.ok || body?.error) {
           toast.error(
-            (body?.error ?? "Não foi possível lançar o extrato.") + (imported ? " Já gravados: " + imported : ""),
+            (body?.error ?? "Não foi possível lançar o extrato.") +
+              (imported ? " Já gravados: " + imported : ""),
           );
           if (imported) onImported();
           return;
@@ -160,16 +180,20 @@ export function BankImport({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl">
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!saving && !reading) onOpenChange(next);
+      }}
+    >
+      <DialogContent className="max-h-[94dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Landmark className="size-4 text-slate-500" />
             Lançamentos do banco
           </DialogTitle>
           <DialogDescription>
-            O banco não entrega a senha da conta para um aplicativo pessoal. Exporte o OFX ou CSV no app do banco,
-            ou envie os movimentos para a API com uma chave sua. O que já foi lançado não entra de novo.
+            Confira as categorias e os possíveis pagamentos recorrentes antes de confirmar.
           </DialogDescription>
         </DialogHeader>
         <div className="flex gap-1 rounded-md bg-slate-100 p-1">
@@ -191,12 +215,12 @@ export function BankImport({
         {tab === "file" ? (
           <div className="flex flex-col gap-3">
             <label className="flex h-10 cursor-pointer items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50 text-sm font-medium text-slate-700 hover:bg-slate-100">
-              {reading ? "Lendo extrato…" : "Escolher OFX ou CSV"}
+              {reading ? "Lendo extrato…" : "Escolher PDF do Inter, OFX ou CSV"}
               <input
                 type="file"
-                accept=".ofx,.csv,.txt,text/csv,application/x-ofx"
+                accept=".pdf,application/pdf,.ofx,.csv,.txt,text/csv,application/x-ofx"
                 className="sr-only"
-                disabled={reading}
+                disabled={reading || saving}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
                   if (file) void readFile(file);
@@ -206,67 +230,107 @@ export function BankImport({
             </label>
             {rows.length > 0 ? (
               <>
-                <div className="max-h-72 overflow-auto rounded-md border border-slate-200">
-                  <table className="w-full text-left text-sm">
-                    <tbody>
-                      {rows.map((row, index) => (
-                        <tr
-                          key={`${row.fingerprint}-${index}`}
-                          className={row.duplicate ? "text-slate-400" : "text-slate-800"}
-                        >
-                          <td className="w-8 px-2 py-1.5">
-                            <input
-                              type="checkbox"
-                              checked={row.selected && !row.duplicate}
-                              disabled={row.duplicate}
-                              aria-label={`Lançar ${row.description}`}
-                              onChange={(event) => {
-                                const selected = event.target.checked;
-                                setRows((current) =>
-                                  current.map((item, itemIndex) =>
-                                    itemIndex === index ? { ...item, selected } : item,
-                                  ),
-                                );
-                              }}
-                            />
-                          </td>
-                          <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">
-                            {row.occurredOn.split("-").reverse().join("/")}
-                          </td>
-                          <td className="px-2 py-1.5 break-words">{row.description}</td>
-                          <td
-                            className={`px-2 py-1.5 text-right whitespace-nowrap tabular-nums ${row.kind === "expense" ? "text-red-700" : "text-emerald-700"}`}
+                <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-700">
+                  <strong>
+                    {rows.length} movimentos · {rows.filter((e) => e.duplicate).length} já lançados ·{" "}
+                    {chosen.filter((e) => e.matchId).length} a conciliar
+                  </strong>
+                  <div>
+                    {chosen.filter((e) => e.category === PIG).length} transferências do Porquinho ·{" "}
+                    {chosen.filter((e) => e.category === REFUND).length} devoluções
+                  </div>
+                  {check && (
+                    <div className="text-emerald-800">
+                      PDF conferido · Início {formatBrl(check.opening)} · Final {formatBrl(check.closing)}
+                    </div>
+                  )}
+                  <div>
+                    Variação da conta na seleção {formatBrl(chosen.reduce((n, e) => n + signed(e), 0))}
+                  </div>
+                  {rows.some((e) => e.options.length > 0) && (
+                    <p>Confira os vínculos. Conciliar mantém a categoria original e usa a data do banco.</p>
+                  )}
+                </div>
+                <div className="min-h-24 max-h-[38dvh] overflow-auto rounded-xl border border-slate-200">
+                  {rows.map((row, index) => {
+                    const change = (patch: Partial<PreviewRow>) =>
+                      setRows((old) => old.map((r, i) => (i === index ? { ...r, ...patch } : r)));
+                    return (
+                      <div
+                        key={index}
+                        className={
+                          "border-b border-slate-100 p-3 text-sm " + (row.duplicate ? "opacity-60" : "")
+                        }
+                      >
+                        <label className="flex items-start gap-2">
+                          <input
+                            className="mt-1 accent-blue-600"
+                            type="checkbox"
+                            checked={row.selected}
+                            disabled={row.duplicate || saving}
+                            onChange={(e) => change({ selected: e.target.checked })}
+                          />
+                          <span className="min-w-0 flex-1 break-words">
+                            <span className="block text-xs text-slate-500">
+                              {row.occurredOn.split("-").reverse().join("/")} · {label(row)}
+                            </span>
+                            {row.description}
+                          </span>
+                          <strong
+                            className={
+                              row.category === PIG
+                                ? "text-blue-700"
+                                : row.kind === "expense"
+                                  ? "text-red-700"
+                                  : "text-emerald-700"
+                            }
                           >
-                            {row.kind === "expense" ? "−" : "+"}
-                            {formatBrl(row.amountCents)}
-                          </td>
-                          <td className="px-2 py-1.5">
-                            {row.duplicate ? (
-                              <span className="text-xs">Já lançado</span>
-                            ) : (
+                            {formatBrl(signed(row))}
+                          </strong>
+                        </label>
+                        {row.duplicate ? (
+                          <small>Já lançado</small>
+                        ) : (
+                          <div className="mt-2 ml-5 grid gap-1">
+                            {row.suspect && (
+                              <small className="text-amber-800">
+                                Possível duplicidade. Confira antes de incluir.
+                              </small>
+                            )}
+                            {row.options.length > 0 && (
                               <select
-                                aria-label={`Categoria de ${row.description}`}
-                                value={row.category}
-                                className="h-8 max-w-36 rounded border border-slate-200 bg-white px-1 text-xs"
-                                onChange={(event) => {
-                                  const category = event.target.value;
-                                  setRows((current) =>
-                                    current.map((item, itemIndex) =>
-                                      itemIndex === index ? { ...item, category } : item,
-                                    ),
-                                  );
-                                }}
+                                aria-label="Conciliar lançamento"
+                                className="h-9 w-full rounded border border-blue-200 bg-blue-50 px-1 text-xs"
+                                value={row.matchId ?? ""}
+                                onChange={(e) => change({ matchId: e.target.value || undefined })}
                               >
-                                {categoriesFor(row.kind).map((category) => (
-                                  <option key={category}>{category}</option>
+                                <option value="">Criar novo lançamento</option>
+                                {row.options.map((o) => (
+                                  <option key={o.id} value={o.id}>
+                                    Conciliar · {o.description} ·{" "}
+                                    {o.occurredOn.split("-").reverse().join("/")} · {o.status}
+                                  </option>
                                 ))}
                               </select>
                             )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                            {!row.matchId && (
+                              <select
+                                aria-label={"Categoria de " + row.description}
+                                className="h-9 w-full rounded border border-slate-200 px-1 text-xs"
+                                value={row.category}
+                                onChange={(e) => change({ category: e.target.value, learned: false })}
+                              >
+                                {categoriesFor(row.kind).map((c) => (
+                                  <option key={c}>{c}</option>
+                                ))}
+                              </select>
+                            )}
+                            {row.learned && <small>Sugestão do histórico familiar</small>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
                 <Button type="button" disabled={saving || chosen.length === 0} onClick={() => void commit()}>
                   {saving
@@ -276,17 +340,18 @@ export function BankImport({
               </>
             ) : (
               <p className="text-xs text-slate-500">
-                No aplicativo do banco, exporte o extrato em OFX ou CSV. Nubank, Inter, Itaú, Banco do Brasil,
-                Bradesco e Caixa oferecem esse arquivo.
+                Use o PDF com texto do Inter, sem senha, ou o extrato OFX ou CSV do seu banco. O PDF é lido no
+                dispositivo. Apenas as linhas extraídas seguem para o Gestor.
               </p>
             )}
           </div>
         ) : (
           <div className="flex flex-col gap-3 text-sm text-slate-700">
             <p>
-              Gere uma chave e envie os movimentos para <span className="font-medium">POST /api/bank/ingest</span>.
-              Valor positivo entra como receita. Valor negativo entra como despesa. Repetir o mesmo{" "}
-              <span className="font-medium">id</span> não duplica o lançamento.
+              Gere uma chave e envie os movimentos para{" "}
+              <span className="font-medium">POST /api/bank/ingest</span>. Valor positivo entra como receita.
+              Valor negativo entra como despesa. Repetir o mesmo <span className="font-medium">id</span> não
+              duplica o lançamento.
             </p>
             <p className="text-xs text-slate-500">
               {prefix ? `Chave atual começa com ${prefix}.` : "Nenhuma chave gerada ainda."} Gerar outra chave

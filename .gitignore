@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local database
 .pglite/
+
+# copied from pdfjs during prebuild
+/public/pdf.worker-5.4.624.mjs

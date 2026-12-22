@@ -1,5 +1,6 @@
 "use client";
 
+import { neutral } from "@/lib/pocket";
 import { EXPENSE_CATEGORIES, categoryColor } from "@/lib/categories";
 import { maskBrlInput, type FinanceEntry, type MonthLedgerRow } from "@/lib/finance";
 import { formatBrl, parseBrlToCents } from "@/lib/money";
@@ -261,7 +262,8 @@ function EvolutionChart({
         const top = yAt(Math.max(row.netEffective, 0));
         const h = Math.max(Math.abs(yAt(row.netEffective) - zero), 1);
         const current = row.ym === selectedYm;
-        const fill = row.netEffective < 0 ? (current ? "#b91c1c" : "#fca5a5") : current ? "#475569" : "#cbd5e1";
+        const fill =
+          row.netEffective < 0 ? (current ? "#b91c1c" : "#fca5a5") : current ? "#475569" : "#cbd5e1";
         return (
           <rect
             key={row.ym}
@@ -307,7 +309,9 @@ export function CategorySplit({ spent }: { spent: Map<string, number> }) {
   const slices = [...spent.entries()].filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]);
   const total = slices.reduce((sum, [, value]) => sum + value, 0);
   if (total === 0)
-    return <p className="px-4 py-16 text-center text-sm text-slate-500">Nenhuma despesa lançada neste período.</p>;
+    return (
+      <p className="px-4 py-16 text-center text-sm text-slate-500">Nenhuma despesa lançada neste período.</p>
+    );
   const stops = slices.reduce<{ parts: string[]; cursor: number }>(
     (acc, [category, value]) => {
       const next = acc.cursor + (value / total) * 100;
@@ -340,7 +344,10 @@ export function CategorySplit({ spent }: { spent: Map<string, number> }) {
             <tr key={category}>
               <td className="py-2">
                 <span className="inline-flex items-center gap-2 text-slate-700">
-                  <span className="size-2.5 rounded-sm" style={{ backgroundColor: categoryColor(category) }} />
+                  <span
+                    className="size-2.5 rounded-sm"
+                    style={{ backgroundColor: categoryColor(category) }}
+                  />
                   {category}
                 </span>
               </td>
@@ -367,7 +374,8 @@ function compactBrl(cents: number): string {
   const reais = cents / 100;
   const abs = Math.abs(reais);
   const sign = reais < 0 ? "−" : "";
-  if (abs >= 1000) return `${sign}R$ ${(abs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
+  if (abs >= 1000)
+    return `${sign}R$ ${(abs / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mil`;
   return `${sign}R$ ${abs.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}`;
 }
 
@@ -407,7 +415,7 @@ export function BudgetPanel({
   const spent = new Map<string, number>(),
     paid = new Map<string, number>();
   for (const e of entries) {
-    if (e.kind !== "expense") continue;
+    if (neutral(e.category) || e.kind !== "expense") continue;
     spent.set(e.category, (spent.get(e.category) ?? 0) + e.amountCents);
     if (e.status === "pago") paid.set(e.category, (paid.get(e.category) ?? 0) + e.amountCents);
   }
@@ -518,7 +526,9 @@ export function BudgetPanel({
                 <div className="track">
                   {!hidden && limit > 0 && (
                     <>
-                      <span style={{ width: Math.min(100, (done * 100) / limit) + "%", background: "#255ae9" }} />
+                      <span
+                        style={{ width: Math.min(100, (done * 100) / limit) + "%", background: "#255ae9" }}
+                      />
                       <span
                         style={{
                           width: Math.min(100, ((used - done) * 100) / limit) + "%",

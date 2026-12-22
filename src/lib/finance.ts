@@ -1,3 +1,4 @@
+import { incomeOf, expenseOf } from "./pocket";
 export type TxKind = "income" | "expense";
 export type TxStatus = "pago" | "pendente";
 export type AccumulateMode = "positive_only" | "continuous_net";
@@ -304,13 +305,13 @@ export function buildMonthlyLedger(
     let incomePaid = 0;
     let expensePaid = 0;
     for (const entry of buckets.get(ym) ?? []) {
-      if (entry.kind === "income") {
+      if (incomeOf(entry)) {
         incomeAll += entry.amountCents;
         incomeCount += 1;
         if (entry.status === "pago") incomePaid += entry.amountCents;
       } else {
-        expenseAll += entry.amountCents;
-        if (entry.status === "pago") expensePaid += entry.amountCents;
+        expenseAll += expenseOf(entry);
+        if (entry.status === "pago") expensePaid += expenseOf(entry);
       }
     }
     const incomeEffective = settings.scope === "paid_only" ? incomePaid : incomeAll;

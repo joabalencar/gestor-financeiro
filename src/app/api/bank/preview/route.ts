@@ -9,7 +9,10 @@ export async function POST(request: Request) {
   if (viewer instanceof Response) return viewer;
   const body = await readPayload(request);
   if (body instanceof Response) return body;
-  const text = body && typeof body === "object" && typeof (body as { text?: unknown }).text === "string" ? (body as { text: string }).text : "";
+  const text =
+    body && typeof body === "object" && typeof (body as { text?: unknown }).text === "string"
+      ? (body as { text: string }).text
+      : "";
   const parsed = parseStatement(text);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
   try {
@@ -17,7 +20,11 @@ export async function POST(request: Request) {
       { owner: viewer.sub, stage: viewer.stage },
       parsed.rows.map((row) => row.fingerprint),
     );
-    const rows = parsed.rows.map((row) => ({ ...row, duplicate: known.has(row.fingerprint) }));
+    const rows = parsed.rows.map((row) => {
+      const duplicate = known.has(row.fingerprint);
+      known.add(row.fingerprint);
+      return { ...row, duplicate };
+    });
     return json({
       rows,
       fresh: rows.filter((row) => !row.duplicate).length,

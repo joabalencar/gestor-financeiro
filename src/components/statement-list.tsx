@@ -6,6 +6,7 @@ import { categoriesFor } from "@/lib/categories";
 import type { FinanceEntry } from "@/lib/finance";
 import { amount, EntryItem } from "./dashboard";
 
+import { neutral, REFUND, incomeOf, expenseOf } from "@/lib/pocket";
 export const emptyFilters = { search: "", kind: "", category: "", status: "", sort: "date-desc" };
 export type Filters = typeof emptyFilters;
 export function filterEntries(entries: FinanceEntry[], f: Filters) {
@@ -18,15 +19,17 @@ export function filterEntries(entries: FinanceEntry[], f: Filters) {
   return entries
     .filter(
       (e) =>
-        (!f.kind || f.kind === e.kind) &&
+        (!f.kind ||
+          f.kind === (neutral(e.category) ? "internal" : e.category === REFUND ? "refund" : e.kind)) &&
         (!f.status || f.status === e.status) &&
         (!f.category || f.category === e.category) &&
         (!f.search || fold(e.description).includes(fold(f.search))),
     )
     .sort(
       (a, b) =>
-        (f.sort.startsWith("date") ? a.occurredOn.localeCompare(b.occurredOn) : a.amountCents - b.amountCents) *
-        (f.sort.endsWith("desc") ? -1 : 1),
+        (f.sort.startsWith("date")
+          ? a.occurredOn.localeCompare(b.occurredOn)
+          : a.amountCents - b.amountCents) * (f.sort.endsWith("desc") ? -1 : 1),
     );
 }
 export function StatementList({
@@ -61,8 +64,8 @@ export function StatementList({
   const cats = [
     ...new Set([...categoriesFor("income"), ...categoriesFor("expense"), ...entries.map((e) => e.category)]),
   ];
-  const income = filtered.reduce((t, e) => t + (e.kind === "income" ? e.amountCents : 0), 0);
-  const expense = filtered.reduce((t, e) => t + (e.kind === "expense" ? e.amountCents : 0), 0);
+  const income = filtered.reduce((t, e) => t + incomeOf(e), 0);
+  const expense = filtered.reduce((t, e) => t + expenseOf(e), 0);
   return (
     <section className="pnl list">
       <div className="filters">
@@ -95,6 +98,8 @@ export function StatementList({
         </label>
         <select aria-label="Tipo" value={filters.kind} onChange={(e) => update({ kind: e.target.value })}>
           <option value="">Todos os tipos</option>
+          <option value="internal">Transferências e ajustes</option>
+          <option value="refund">Estornos</option>
           <option value="income">Receitas</option>
           <option value="expense">Despesas</option>
         </select>
@@ -108,12 +113,20 @@ export function StatementList({
             <option key={c}>{c}</option>
           ))}
         </select>
-        <select aria-label="Status" value={filters.status} onChange={(e) => update({ status: e.target.value })}>
+        <select
+          aria-label="Status"
+          value={filters.status}
+          onChange={(e) => update({ status: e.target.value })}
+        >
           <option value="">Todos os status</option>
           <option value="pago">Pagos e recebidos</option>
           <option value="pendente">Pendentes</option>
         </select>
-        <select aria-label="Ordenar por" value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
+        <select
+          aria-label="Ordenar por"
+          value={filters.sort}
+          onChange={(e) => update({ sort: e.target.value })}
+        >
           <option value="date-desc">Mais recentes</option>
           <option value="date-asc">Mais antigos</option>
           <option value="amount-desc">Maior valor</option>

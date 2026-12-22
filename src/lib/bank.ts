@@ -1,3 +1,4 @@
+import { special } from "./pocket";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { sql, withBookLock } from "@/lib/db";
 import { isMonthKey, monthBounds } from "@/lib/months";
@@ -40,6 +41,18 @@ export async function importMovements(
         continue;
       }
       seen.add(row.fingerprint);
+      if (row.matchId) {
+        if (batch.some((e) => e.matchId === row.matchId))
+          return { imported: 0, skipped, error: "Um lançamento foi escolhido duas vezes." };
+        const found = await sql(
+          `select id from entries e where owner=$1 and stage=$2 and id=$3 and kind=$4 and amount_cents=$5 and not sample and abs(occurred_on-$6::date)<=7 and not exists(select 1 from bank_keys k where k.entry_id=e.id and k.owner=e.owner and k.stage=e.stage) for update`,
+          [scope.owner, scope.stage, row.matchId, row.kind, row.amountCents, row.occurredOn],
+        );
+        if (!found.length)
+          return { imported: 0, skipped, error: "Conciliação desatualizada. Reabra o extrato." };
+        batch.push(row);
+        continue;
+      }
       const month = row.occurredOn.slice(0, 7);
       const used = counts.get(month) ?? (await monthCount(scope, month));
       if (used >= MAX_PER_MONTH)
@@ -49,12 +62,27 @@ export async function importMovements(
     }
     let imported = 0;
     for (const row of batch) {
-      const id = crypto.randomUUID();
-      await sql(
-        `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)
+      const id = row.matchId || crypto.randomUUID();
+      if (row.matchId) {
+        await sql(
+          "update entries set status='pago',occurred_on=$4::date where owner=$1 and stage=$2 and id=$3",
+          [scope.owner, scope.stage, id, row.occurredOn],
+        );
+      } else
+        await sql(
+          `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)
        values ($1, $2, $3, $4, $5, $6, $7, $8::date, 'pago', false)`,
-        [id, scope.owner, scope.stage, row.kind, row.description, row.category, row.amountCents, row.occurredOn],
-      );
+          [
+            id,
+            scope.owner,
+            scope.stage,
+            row.kind,
+            row.description,
+            row.category,
+            row.amountCents,
+            row.occurredOn,
+          ],
+        );
       const stored = await sql<{ fingerprint: string }>(
         `insert into bank_keys (owner, stage, fingerprint, entry_id)
        values ($1, $2, $3, $4)
@@ -63,6 +91,7 @@ export async function importMovements(
         [scope.owner, scope.stage, row.fingerprint, id],
       );
       if (stored.length === 0) {
+        if (row.matchId) throw Error("Conflito de conciliação");
         await sql(`delete from entries where id = $1 and owner = $2 and stage = $3`, [
           id,
           scope.owner,
@@ -82,7 +111,8 @@ export async function importMovements(
 export function movementsFromIngest(
   body: unknown,
 ): { ok: true; rows: ParsedMovement[] } | { ok: false; error: string } {
-  if (!body || typeof body !== "object") return { ok: false, error: "Envie um JSON com a lista transactions." };
+  if (!body || typeof body !== "object")
+    return { ok: false, error: "Envie um JSON com a lista transactions." };
   const transactions = (body as { transactions?: unknown }).transactions;
   if (!Array.isArray(transactions) || transactions.length === 0) {
     return { ok: false, error: "A lista transactions está vazia." };
@@ -114,10 +144,10 @@ export function movementsFromIngest(
 }
 
 export async function tokenStatus(scope: Scope): Promise<{ configured: boolean; prefix: string | null }> {
-  const rows = await sql<{ prefix: string }>(`select prefix from ingest_tokens where owner = $1 and stage = $2`, [
-    scope.owner,
-    scope.stage,
-  ]);
+  const rows = await sql<{ prefix: string }>(
+    `select prefix from ingest_tokens where owner = $1 and stage = $2`,
+    [scope.owner, scope.stage],
+  );
   if (rows.length === 0) return { configured: false, prefix: null };
   return { configured: true, prefix: rows[0].prefix };
 }
@@ -169,4 +199,27 @@ async function monthCount(scope: Scope, month: string): Promise<number> {
     [scope.owner, scope.stage, bounds.start, bounds.end],
   );
   return Number(rows[0]?.n ?? 0);
+}
+
+export function correctOlderImports(scope: Scope, ids: string[]) {
+  return withBookLock(scope, async () => {
+    const rows = await sql<{ id: string; description: string; category: string; kind: string }>(
+      `select id,description,category,kind from entries e where owner=$1 and stage=$2 and id=any($3::text[]) and exists(select 1 from bank_keys k where k.owner=e.owner and k.stage=e.stage and k.entry_id=e.id) for update`,
+      [scope.owner, scope.stage, ids],
+    );
+    const fixes = rows.map((e) => ({ ...e, target: special(e.description, e.kind) }));
+    if (
+      fixes.length !== ids.length ||
+      fixes.some((e) => !e.target || !["Investimentos", "Outros"].includes(e.category))
+    )
+      return false;
+    for (const e of fixes)
+      await sql("update entries set category=$4 where owner=$1 and stage=$2 and id=$3", [
+        scope.owner,
+        scope.stage,
+        e.id,
+        e.target,
+      ]);
+    return true;
+  });
 }

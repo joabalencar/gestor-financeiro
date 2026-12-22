@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import type { FinanceEntry } from "@/lib/finance";
+import { flow } from "@/lib/pocket";
 import { cashDelta, type SavedMove } from "@/lib/reserve";
 import { formatBrl } from "@/lib/money";
 import { todayIso } from "@/lib/months";
@@ -18,11 +19,15 @@ function scaleLabel(value: number) {
 }
 
 export function CashChart({
+  opening,
+  overdue,
   period,
   entries,
   moves,
   hidden,
 }: {
+  overdue: number;
+  opening: number;
   period: string;
   entries: FinanceEntry[];
   moves: SavedMove[];
@@ -50,13 +55,13 @@ export function CashChart({
     const day = paid ? Math.min(today, due) : Math.max(today + 1, due);
     deltas.set(day, (deltas.get(day) ?? 0) + amount);
   };
-  for (const e of entries)
-    add(e.occurredOn, e.kind === "income" ? e.amountCents : -e.amountCents, e.status === "pago");
+  if (overdue) add(period + "-01", -overdue, false);
+  for (const e of entries) add(e.occurredOn, flow(e), e.status === "pago");
   for (const r of moves) if (cashDelta(r)) add(r.occurredOn, cashDelta(r), true);
   const end = deltas.has(last + 1) ? last + 1 : last;
   const days = Array.from(new Set([0, today, last, end, ...deltas.keys()])).sort((a, b) => a - b);
   const points = days.reduce<{ day: number; value: number }[]>((list, day) => {
-    const previous = list.length ? list[list.length - 1].value : 0;
+    const previous = list.length ? list[list.length - 1].value : opening;
     list.push({ day, value: previous + (deltas.get(day) ?? 0) });
     return list;
   }, []);
@@ -137,7 +142,13 @@ export function CashChart({
               </g>
             ))}
             {ticks.map((d) => (
-              <text key={d} textAnchor="middle" className={d === today && current ? "spot" : ""} x={x(d)} y="186">
+              <text
+                key={d}
+                textAnchor="middle"
+                className={d === today && current ? "spot" : ""}
+                x={x(d)}
+                y="186"
+              >
                 {current && d === today ? "Hoje" : d > last ? "Prev." : String(d).padStart(2, "0")}
               </text>
             ))}
@@ -156,7 +167,12 @@ export function CashChart({
             {current && width > 260 && (
               <g>
                 <rect x={tx} y={ty - 13} width={tagW} height="24" rx="7" fill="#101e37" />
-                <text x={tx + tagW / 2} y={ty + 3} style={{ fill: "white", fontWeight: 600 }} textAnchor="middle">
+                <text
+                  x={tx + tagW / 2}
+                  y={ty + 3}
+                  style={{ fill: "white", fontWeight: 600 }}
+                  textAnchor="middle"
+                >
                   {tag}
                 </text>
               </g>

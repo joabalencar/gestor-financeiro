@@ -133,3 +133,4 @@
     @apply font-sans;
   }
 }
+:root { --font-body: "Inter Variable", sans-serif; --font-jetbrains: "JetBrains Mono Variable", monospace; }

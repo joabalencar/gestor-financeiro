@@ -25,7 +25,9 @@ export const CATEGORY_COLORS: Record<string, string> = {
 };
 
 export function categoriesFor(kind: "income" | "expense"): readonly string[] {
-  return kind === "income" ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  return kind === "income"
+    ? [...INCOME_CATEGORIES, "Meu Porquinho", "Estorno / devolução"]
+    : [...EXPENSE_CATEGORIES, "Meu Porquinho"];
 }
 
 export function categoryColor(category: string): string {

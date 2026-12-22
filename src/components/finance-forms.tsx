@@ -4,6 +4,20 @@ import { useState, type ReactNode } from "react";
 import { Pencil, Trash2, Check, ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogDescription } from "./ui/dialog";
 import { amount, dateBr } from "./dashboard";
+import {
+  PIG,
+  label as movementLabel,
+  neutral,
+  REFUND,
+  START,
+  YIELD,
+  ACCOUNT,
+  ADJUST,
+  pocketDelta,
+  special,
+  incomeOf,
+  expenseOf,
+} from "@/lib/pocket";
 import { categoriesFor } from "@/lib/categories";
 import type { BookView } from "@/lib/ledger";
 import { centsToInput, formatBrl, parseBrlToCents } from "@/lib/money";
@@ -93,7 +107,7 @@ export function EntryForm({
     ym,
   );
   const cents = parseBrlToCents(value) ?? 0;
-  const delta = kind === "income" ? cents : -cents;
+  const delta = category === PIG ? 0 : kind === "income" ? cents : -cents;
   return (
     <Modal busy={busy} title={entry ? "Editar lançamento" : "Novo lançamento"} close={close}>
       <form
@@ -217,8 +231,8 @@ export function EntryForm({
         )}
         {repeat > 1 && date && (
           <p className="gf-note">
-            {repeat} lançamentos de {formatBrl(cents)} até {dateBr(addMonthsIso(date, repeat - 1))}. Os próximos
-            ficam pendentes.
+            {repeat} lançamentos de {formatBrl(cents)} até {dateBr(addMonthsIso(date, repeat - 1))}. Os
+            próximos ficam pendentes.
           </p>
         )}
         <div className="gf-impact" aria-live="polite">
@@ -261,7 +275,13 @@ export function EntryDetail({
       <div className="gf-fields">
         <div className="gf-impact">
           <p>
-            {done ? (income ? "Recebido" : "Pago") : "Pendente"}
+            {done && (neutral(e.category) || e.category === REFUND)
+              ? movementLabel(e)
+              : done
+                ? income
+                  ? "Recebido"
+                  : "Pago"
+                : "Pendente"}
             <strong>{amount(income ? e.amountCents : -e.amountCents, hidden, true)}</strong>
           </p>
         </div>
@@ -323,7 +343,7 @@ export function ReserveForm({ book, period, close, busy, mutate, hidden }: Share
   for (const e of book.entries) {
     const month = e.occurredOn.slice(0, 7);
     if (e.status !== "pago" || e.sample || month >= ym) continue;
-    balances.set(month, (balances.get(month) ?? 0) + (e.kind === "income" ? e.amountCents : -e.amountCents));
+    balances.set(month, (balances.get(month) ?? 0) + (incomeOf(e) - expenseOf(e)));
   }
   const suggestion = [...balances.values()].reduce((sum, n) => sum + Math.max(0, n), 0);
   const actions: Move["kind"][] = moves.length ? ["withdraw", "deposit"] : ["opening", "deposit"];
@@ -339,7 +359,11 @@ export function ReserveForm({ book, period, close, busy, mutate, hidden }: Share
         busy={busy}
         close={() => setRemove(null)}
         description={
-          moveLabels[remove.kind] + " · " + dateBr(remove.occurredOn) + " · " + amount(remove.amountCents, hidden)
+          moveLabels[remove.kind] +
+          " · " +
+          dateBr(remove.occurredOn) +
+          " · " +
+          amount(remove.amountCents, hidden)
         }
       >
         <button
@@ -362,7 +386,8 @@ export function ReserveForm({ book, period, close, busy, mutate, hidden }: Share
           e.preventDefault();
           if (!n) return setError("Informe um valor maior que zero.");
           if (kind === "withdraw" && n > g.reserve) return setError("O valor ultrapassa a reserva.");
-          if (kind === "deposit" && n > g.net) return setError("O valor supera o saldo realizado no mês.");
+          if (kind === "deposit" && n > g.account)
+            return setError("O valor supera o saldo acumulado em conta.");
           void mutate("/api/reserve", "POST", move, "Reserva atualizada.", period === "ALL" ? "ALL" : ym);
         }}
       >
@@ -424,7 +449,7 @@ export function ReserveForm({ book, period, close, busy, mutate, hidden }: Share
             Reserva após a operação <strong>{amount(g.reserve + reserveDelta(move), hidden)}</strong>
           </p>
           <p>
-            Saldo do mês após a operação <strong>{amount(g.net + cashDelta(move), hidden)}</strong>
+            Conta após a operação <strong>{amount(g.account + cashDelta(move), hidden)}</strong>
           </p>
         </div>
         {error && <p role="alert">{error}</p>}
@@ -453,6 +478,191 @@ export function ReserveForm({ book, period, close, busy, mutate, hidden }: Share
           ))}
         </details>
       )}
+    </Modal>
+  );
+}
+
+export function PocketForm({ book, close, busy, hidden, mutate }: Shared) {
+  const today = todayIso();
+  const [corrections, setCorrections] = useState<string[]>([]);
+  const old = book.entries.filter(
+    (e) =>
+      e.fingerprint && ["Investimentos", "Outros"].includes(e.category) && special(e.description, e.kind),
+  );
+  const [mode, setMode] = useState("check");
+  const [date, setDate] = useState(today);
+  const [value, setValue] = useState("");
+  const [reason, setReason] = useState("");
+  const current = book.entries.filter((e) => e.status === "pago" && e.occurredOn <= date);
+  const pig = current.reduce((n, e) => n + pocketDelta(e), 0);
+  const n = parseBrlToCents(value) ?? 0;
+  const diff = mode === "check" ? n - pig : mode === "withdraw" ? -n : n;
+  const category = mode === "check" ? reason : mode === "start" ? START : mode === "bank" ? ACCOUNT : PIG;
+  const kind = category === PIG ? (diff > 0 ? "expense" : "income") : diff > 0 ? "income" : "expense";
+  const description =
+    category === PIG ? (diff > 0 ? "Aplicação no Porquinho" : "Resgate do Porquinho") : category;
+  const exists =
+    (category === START || category === ACCOUNT) && book.entries.some((e) => e.category === category);
+  const ok =
+    date &&
+    diff &&
+    category &&
+    !exists &&
+    (n || (mode === "check" && /^0([,.]00)?$/.test(value))) &&
+    (mode !== "withdraw" || n <= pig);
+  return (
+    <Modal
+      title="Conta e Meu Porquinho"
+      close={close}
+      busy={busy}
+      description="Use o saldo líquido disponível no Inter. Confira as movimentações antes de registrar diferenças."
+    >
+      {old.length > 0 && (
+        <details className="gf-history">
+          <summary>Revisar importações antigas ({old.length})</summary>
+          <div className="max-h-48 overflow-y-auto">
+            {old.map((e) => (
+              <label className="flex gap-2 py-2 text-xs" key={e.id}>
+                <input
+                  type="checkbox"
+                  checked={corrections.includes(e.id)}
+                  onChange={(ev) =>
+                    setCorrections(
+                      ev.target.checked ? [...corrections, e.id] : corrections.filter((id) => id !== e.id),
+                    )
+                  }
+                />
+                <span>
+                  {dateBr(e.occurredOn)} · {amount(e.amountCents, hidden)} · {e.description}
+                  <br /> {e.category} → {special(e.description, e.kind)}
+                </span>
+              </label>
+            ))}
+          </div>
+          <button
+            className="gf-outline"
+            disabled={!corrections.length || busy || corrections.length > 100}
+            onClick={() =>
+              void mutate("/api/bank/correct", "POST", corrections, "Classificações atualizadas.")
+            }
+          >
+            Corrigir categorias ({corrections.length}/100)
+          </button>
+        </details>
+      )}
+      <form
+        className="gf-fields"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok)
+            void mutate(
+              "/api/entries",
+              "POST",
+              {
+                kind,
+                description,
+                category,
+                status: "pago",
+                occurredOn: date,
+                amountCents: Math.abs(diff),
+                expectedPig: pig,
+              },
+              "Saldo atualizado.",
+              date.slice(0, 7),
+            );
+        }}
+      >
+        <label>
+          Operação
+          <select
+            value={mode}
+            onChange={(e) => {
+              setMode(e.target.value);
+              setValue("");
+              setReason("");
+            }}
+          >
+            <option value="check">Conferir saldo do Porquinho</option>
+            <option value="start">{START}</option>
+            <option value="bank">{ACCOUNT}</option>
+            <option value="deposit">Aplicar no Porquinho</option>
+            <option value="withdraw">Resgatar do Porquinho</option>
+          </select>
+        </label>
+        {(mode === "start" || mode === "bank") && (
+          <p className="gf-note">
+            Informe apenas o valor anterior à primeira movimentação importada. Escolha a data de início do
+            histórico.
+          </p>
+        )}
+        <label>
+          Data
+          <input
+            type="date"
+            min="2000-01-01"
+            max={today}
+            required
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+              setReason("");
+            }}
+          />
+        </label>
+        <label>
+          {mode === "check" ? "Saldo líquido no Inter (R$)" : "Valor (R$)"}
+          <input
+            inputMode="decimal"
+            required
+            placeholder="0,00"
+            value={value}
+            onChange={(e) => {
+              setValue(maskBrlInput(e.target.value));
+              setReason("");
+            }}
+          />
+        </label>
+        {mode !== "bank" && (
+          <div className="gf-impact">
+            <p>
+              Porquinho calculado <strong>{amount(pig, hidden)}</strong>
+            </p>
+            {value && (
+              <p>
+                {mode === "check" ? "Diferença" : "Após a operação"}
+                <strong>{amount(mode === "check" ? diff : pig + diff, hidden)}</strong>
+              </p>
+            )}
+          </div>
+        )}
+        {mode === "check" &&
+          value &&
+          (diff === 0 ? (
+            <p>Saldos conferidos.</p>
+          ) : (
+            <>
+              <p className="gf-note">
+                Verifique saldo inicial, aplicações e resgates ausentes. Uma correção não entra como receita
+                ou despesa.
+              </p>
+              <label>
+                Como registrar a diferença?
+                <select value={reason} onChange={(e) => setReason(e.target.value)} required>
+                  <option value="">Escolha após conferir</option>
+                  {diff > 0 && <option value={YIELD}>Rendimento líquido confirmado</option>}
+                  <option value={ADJUST}>Correção de saldo</option>
+                </select>
+              </label>
+            </>
+          ))}
+        {exists && <p role="alert">Saldo inicial já registrado. Edite em Lançamentos.</p>}
+        {mode === "withdraw" && n > pig && (
+          <p role="alert">Resgate maior que o saldo calculado. Confira o saldo inicial.</p>
+        )}
+        <button disabled={busy || !ok} className="gf-submit">
+          {busy ? "Salvando…" : "Confirmar operação"}
+        </button>
+      </form>
     </Modal>
   );
 }

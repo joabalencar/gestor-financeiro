@@ -19,6 +19,7 @@ const MAX_PER_MONTH = 2_000;
 
 export type Kind = "income" | "expense";
 
+import { START, ACCOUNT, pocketDelta } from "./pocket";
 export type EntryInput = {
   kind: Kind;
   description: string;
@@ -83,7 +84,9 @@ export function parseEntry(body: unknown): { ok: true; value: EntryInput } | { o
 
 export function parseBudget(
   body: unknown,
-): { ok: true; value: { category: string; limitCents: number; month: string } } | { ok: false; error: string } {
+):
+  | { ok: true; value: { category: string; limitCents: number; month: string } }
+  | { ok: false; error: string } {
   if (!body || typeof body !== "object") return { ok: false, error: "Dados inválidos." };
   const record = body as Record<string, unknown>;
   const month = typeof record.month === "string" ? record.month : "mensal";
@@ -128,8 +131,8 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
     ),
     sql<{ month: string; incomeCents: number; expenseCents: number }>(
       `select to_char(occurred_on, 'YYYY-MM') as month,
-              coalesce(sum(amount_cents) filter (where kind = 'income'), 0) as "incomeCents",
-              coalesce(sum(amount_cents) filter (where kind = 'expense'), 0) as "expenseCents"
+              coalesce(sum(amount_cents) filter (where kind = 'income' and category not in ('Estorno / devolução','Meu Porquinho','Correção do Porquinho','Saldo inicial da conta','Saldo inicial do Porquinho')), 0) as "incomeCents",
+              coalesce(sum(case when kind='expense' then amount_cents else -amount_cents end) filter (where (kind='expense' and category not in ('Meu Porquinho','Correção do Porquinho')) or category='Estorno / devolução'), 0) as "expenseCents"
        from entries
        where owner = $1 and stage = $2 and occurred_on >= $3::date and occurred_on < $4::date
        group by 1`,
@@ -137,8 +140,8 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
     ),
     sql<{ month: string; incomeCents: number; expenseCents: number }>(
       `select to_char(occurred_on, 'YYYY-MM') as month,
-              coalesce(sum(amount_cents) filter (where kind = 'income'), 0) as "incomeCents",
-              coalesce(sum(amount_cents) filter (where kind = 'expense'), 0) as "expenseCents"
+              coalesce(sum(amount_cents) filter (where kind = 'income' and category not in ('Estorno / devolução','Meu Porquinho','Correção do Porquinho','Saldo inicial da conta','Saldo inicial do Porquinho')), 0) as "incomeCents",
+              coalesce(sum(case when kind='expense' then amount_cents else -amount_cents end) filter (where (kind='expense' and category not in ('Meu Porquinho','Correção do Porquinho')) or category='Estorno / devolução'), 0) as "expenseCents"
        from entries
        where owner = $1 and stage = $2 and occurred_on < $3::date
        group by 1
@@ -146,7 +149,7 @@ export async function loadMonth(scope: Scope, month: string): Promise<MonthView>
       [scope.owner, scope.stage, bounds.end],
     ),
     sql<{ balance: number }>(
-      `select coalesce(sum(case when kind = 'income' then amount_cents else -amount_cents end), 0) as balance
+      `select coalesce(sum(case when category='Meu Porquinho' then 0 when kind = 'income' then amount_cents else -amount_cents end), 0) as balance
        from entries
        where owner = $1 and stage = $2 and occurred_on < $3::date`,
       [scope.owner, scope.stage, bounds.start],
@@ -231,8 +234,28 @@ export async function createEntry(
   scope: Scope,
   input: EntryInput,
   repeatCount = 1,
+  expectedPig?: number,
 ): Promise<{ error: string; status: number } | { id: string }> {
   return withBookLock(scope, async () => {
+    if (input.category === START || input.category === ACCOUNT) {
+      const previous = await sql(
+        "select id from entries where owner=$1 and stage=$2 and category=$3 limit 1",
+        [scope.owner, scope.stage, input.category],
+      );
+      if (previous.length || repeatCount !== 1)
+        return { error: "Já existe um saldo inicial. Confira o histórico.", status: 409 };
+    }
+    if (expectedPig !== undefined) {
+      const existing = await sql<EntryRow>(
+        `select kind,category,amount_cents as "amountCents" from entries where owner=$1 and stage=$2 and status='pago' and occurred_on<=$3`,
+        [scope.owner, scope.stage, input.occurredOn],
+      );
+      if (
+        existing.reduce((n, e) => n + pocketDelta({ ...e, amountCents: Number(e.amountCents) }), 0) !==
+        expectedPig
+      )
+        return { error: "Saldo alterado. Confira os valores atualizados.", status: 409 };
+    }
     const repeat = Number.isInteger(repeatCount) ? Math.min(12, Math.max(1, repeatCount)) : 1;
     const batch: { id: string; occurredOn: string; description: string }[] = [];
     for (let index = 0; index < repeat; index += 1) {
@@ -412,10 +435,10 @@ export async function loadBook(scope: Scope): Promise<BookView> {
       `select enabled, mode, scope from accumulate_settings where owner = $1 and stage = $2`,
       [scope.owner, scope.stage],
     ),
-    sql<{ n: number }>(`select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`, [
-      scope.owner,
-      scope.stage,
-    ]),
+    sql<{ n: number }>(
+      `select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`,
+      [scope.owner, scope.stage],
+    ),
     readMoves(scope),
   ]);
   const saved = settingsRows[0];
@@ -425,7 +448,10 @@ export async function loadBook(scope: Scope): Promise<BookView> {
     reserveMoves,
     hasSamples: Number(sampleRows[0]?.n ?? 0) > 0,
     entries: entries.map(normalizeEntry),
-    budgets: budgets.map((budget) => ({ category: budget.category, limitCents: Number(budget.limitCents) })),
+    budgets: budgets.map((budget) => ({
+      category: budget.category,
+      limitCents: Number(budget.limitCents),
+    })),
     settings: {
       enabled: saved ? Boolean(saved.enabled) : DEFAULT_SETTINGS.enabled,
       mode: saved?.mode === "continuous_net" ? "continuous_net" : "positive_only",

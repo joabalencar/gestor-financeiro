@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { formatBrl } from "@/lib/money";
 import type { FinanceEntry } from "@/lib/finance";
+import { neutral, label, REFUND } from "@/lib/pocket";
 import type { SavedMove, Summary } from "@/lib/reserve";
 import { CashChart } from "./cash-chart";
 
@@ -118,14 +119,19 @@ function Stamp({ icon: Icon, tone }: { icon: LucideIcon; tone: string }) {
   return (
     <span
       className="stamp"
-      style={{ color: "var(--" + tone + ")", background: "color-mix(in srgb, var(--" + tone + ") 10%, white)" }}
+      style={{
+        color: "var(--" + tone + ")",
+        background: "color-mix(in srgb, var(--" + tone + ") 10%, white)",
+      }}
     >
       <Icon className="gi" />
     </span>
   );
 }
 export function CategoryStamp({ category, income = false }: { category: string; income?: boolean }) {
-  const [icon, tone] = income ? ([BriefcaseBusiness, "jade"] as const) : (cats[category] ?? [ShoppingBag, "sub"]);
+  const [icon, tone] = income
+    ? ([BriefcaseBusiness, "jade"] as const)
+    : (cats[category] ?? [ShoppingBag, "sub"]);
   return <Stamp icon={icon} tone={tone} />;
 }
 export function EntryItem({
@@ -143,12 +149,15 @@ export function EntryItem({
   toggle?: () => void;
   busy?: boolean;
 }) {
-  const date = all ? dateBr(e.occurredOn) : e.occurredOn.slice(-2) + " " + shortMonth(e.occurredOn).toLowerCase();
+  const date = all
+    ? dateBr(e.occurredOn)
+    : e.occurredOn.slice(-2) + " " + shortMonth(e.occurredOn).toLowerCase();
   const paid = e.status === "pago",
     income = e.kind === "income";
-  const status = paid ? (income ? "Recebido" : "Pago") : "Pendente";
+  const internal = neutral(e.category) || e.category === REFUND;
+  const status = paid && internal ? label(e) : paid ? (income ? "Recebido" : "Pago") : "Pendente";
   return (
-    <div className="item">
+    <div className={internal ? "item internal-row" : "item"}>
       <button
         className="item-open"
         aria-label={
@@ -205,6 +214,7 @@ type Props = {
   moves: SavedMove[];
   summary: Summary;
   hidden: boolean;
+  openPocket: () => void;
   openMove: () => void;
   openEntry: (e: FinanceEntry) => void;
   showList: (due: boolean) => void;
@@ -216,6 +226,7 @@ export function Dashboard({
   moves,
   summary: g,
   hidden,
+  openPocket,
   openMove,
   openEntry,
   showList,
@@ -256,26 +267,45 @@ export function Dashboard({
         <section className="pnl totals" aria-label="Resumo financeiro">
           <div className="figures">
             {metric(ArrowDownLeft, "jade", "Recebido", g.income)}
-            {metric(ArrowUpRight, "redink", "Pago", g.paid)}
-            {metric(Wallet, "blue-ui", all ? "Saldo total" : "Saldo do mês", g.net)}
+            {metric(ArrowUpRight, "redink", "Pago líquido", g.paid)}
+            {metric(Wallet, "blue-ui", "Disponível", g.net)}
           </div>
           <div className="projection">
             <div className="pendingamt inline-row">
-              <Clock3 className="gi gsmall" />A pagar <b>{money(g.pending)}</b>
+              <Clock3 className="gi gsmall" />A pagar <b>{money(g.pending + g.overdue)}</b>
             </div>
             <div className="projected inline-row">
               Saldo previsto{" "}
               <b className={"forecast " + (g.forecast < 0 ? "negative" : "")}>{money(g.forecast)}</b>
             </div>
           </div>
-          {!!(g.transfer || g.expected) && (
+          {!!(g.transfer || g.expected || g.refunds || g.overdue) && (
             <div className="totals-extra">
+              {!!g.refunds && <span>Estornos abatidos {money(g.refunds)}</span>}
+              {!!g.overdue && <span>Pendências anteriores {money(g.overdue)}</span>}
               {!!g.transfer && <span>Transferências da reserva {amount(g.transfer, hidden, true)}</span>}
               {!!g.expected && <span>A receber {money(g.expected)}</span>}
             </div>
           )}
         </section>
       </div>
+      <section className="pnl wallets" aria-label="Saldo acumulado até o período">
+        <div>
+          Conta corrente<strong>{money(g.account)}</strong>
+        </div>
+        <div>
+          Meu Porquinho<strong>{money(g.pig)}</strong>
+        </div>
+        <div>
+          Livre após contas<strong className={g.free < 0 ? "negative" : ""}>{money(g.free)}</strong>
+        </div>
+        <button onClick={openPocket}>
+          Conferir saldos <ArrowUpRight size={15} />
+        </button>
+        {g.pig < 0 && (
+          <small>O Porquinho está negativo. Confira o saldo inicial e as aplicações do período.</small>
+        )}
+      </section>
       <div className="details">
         <div className="desktop-chart">
           {all ? (
@@ -296,7 +326,14 @@ export function Dashboard({
               </div>
             </section>
           ) : (
-            <CashChart period={period} entries={entries} moves={moves} hidden={hidden} />
+            <CashChart
+              opening={g.opening}
+              overdue={g.overdue}
+              period={period}
+              entries={entries}
+              moves={moves}
+              hidden={hidden}
+            />
           )}
         </div>
         <section className="pnl payables">
@@ -343,7 +380,7 @@ export function Dashboard({
           </div>
           {!!bills.length && (
             <div className="mobile-due">
-              Total a pagar <strong>{money(g.pending)}</strong>
+              Total a pagar <strong>{money(g.pending + g.overdue)}</strong>
             </div>
           )}
         </section>

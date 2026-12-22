@@ -1,3 +1,4 @@
+import { incomeOf, expenseOf, pocketDelta, flow, REFUND } from "./pocket";
 import type { FinanceEntry } from "./finance";
 import { todayIso, validDate } from "./months";
 
@@ -61,20 +62,53 @@ export function summarize(entries: FinanceEntry[], moves: Move[], period: string
     expected = 0,
     pending = 0,
     reserve = 0,
-    transfer = 0;
-  for (const row of entries) {
-    if (!inPeriod(row.occurredOn, period)) continue;
-    if (row.kind === "income") {
-      if (row.status === "pago") income += row.amountCents;
-      else expected += row.amountCents;
-    } else if (row.status === "pago") paid += row.amountCents;
-    else pending += row.amountCents;
+    transfer = 0,
+    net = 0,
+    pig = 0,
+    opening = 0,
+    refunds = 0,
+    overdue = 0;
+  for (const e of entries) {
+    const month = e.occurredOn.slice(0, 7);
+    if (period !== "ALL" && month > period) continue;
+    const current = inPeriod(e.occurredOn, period);
+    if (e.status === "pago") {
+      net += flow(e);
+      pig += pocketDelta(e);
+      if (!current) opening += flow(e);
+      else {
+        income += incomeOf(e);
+        paid += expenseOf(e);
+        if (e.category === REFUND) refunds -= expenseOf(e);
+      }
+    } else if (current) {
+      expected += incomeOf(e);
+      pending += expenseOf(e);
+    } else overdue += expenseOf(e);
   }
   for (const move of moves) {
-    if (period === "ALL" || move.occurredOn.slice(0, 7) <= period) reserve += reserveDelta(move);
+    if (period !== "ALL" && move.occurredOn.slice(0, 7) > period) continue;
+    reserve += reserveDelta(move);
+    net += cashDelta(move);
     if (inPeriod(move.occurredOn, period)) transfer += cashDelta(move);
+    else opening += cashDelta(move);
   }
-  const net = income - paid + transfer;
-  return { income, paid, expected, pending, reserve, transfer, net, forecast: net + expected - pending };
+  const free = net - pending - overdue;
+  return {
+    income,
+    paid,
+    expected,
+    pending,
+    reserve,
+    transfer,
+    net,
+    forecast: free + expected,
+    pig,
+    account: net - pig,
+    free,
+    opening,
+    refunds,
+    overdue,
+  };
 }
 export type Summary = ReturnType<typeof summarize>;

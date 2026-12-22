@@ -1719,3 +1719,53 @@
     inset: -3px -4px -8px;
   }
 }
+
+.gf-app .wallets {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 22px;
+  margin-top: 16px;
+}
+.gf-app .wallets div {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.gf-app .wallets strong {
+  font-size: clamp(16px, 1.5vw, 22px);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.gf-app .wallets button {
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--brand);
+  padding: 11px 14px;
+}
+.gf-app .wallets small {
+  grid-column: 1/-1;
+  color: var(--amber);
+}
+.gf-app .internal-row .itemvalue,
+.gf-app .internal-row .pill {
+  color: var(--brand);
+}
+.gf-app .internal-row .pill {
+  background: var(--tint);
+}
+.gf-app .totals-extra {
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .gf-app .wallets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 16px;
+    gap: 14px 8px;
+  }
+  .gf-app .wallets button {
+    font-size: 12px;
+  }
+}

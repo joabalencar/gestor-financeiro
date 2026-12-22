@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   CalendarDays,
   ChartNoAxesCombined,
@@ -29,7 +29,7 @@ import { CashChart } from "./cash-chart";
 import { BankImport } from "./bank-import";
 import { HouseholdGate } from "./household-gate";
 import { Dashboard, Logo, monthNames } from "./dashboard";
-import { EntryDetail, EntryForm, Modal, ReserveForm, type Mutation } from "./finance-forms";
+import { PocketForm, EntryDetail, EntryForm, Modal, ReserveForm, type Mutation } from "./finance-forms";
 import { BudgetPanel, MonthlyReport } from "./insight-panel";
 import { emptyFilters, filterEntries, StatementList } from "./statement-list";
 import {
@@ -51,6 +51,7 @@ type DialogState =
   | "new"
   | "edit"
   | "entry"
+  | "pocket"
   | "reserve"
   | "clear"
   | "reset"
@@ -107,7 +108,15 @@ function serverBookCache() {
   return null;
 }
 
-function Picker({ period, choose, close }: { period: string; choose: (ym: string) => void; close: () => void }) {
+function Picker({
+  period,
+  choose,
+  close,
+}: {
+  period: string;
+  choose: (ym: string) => void;
+  close: () => void;
+}) {
   const [year, setYear] = useState(Number((period === "ALL" ? currentMonthKey() : period).slice(0, 4)));
   return (
     <Modal title="Escolher período" close={close}>
@@ -160,12 +169,12 @@ export function FinanceApp() {
   const [backup, setBackup] = useState<File | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const reload = () => setVersion((i) => i + 1);
-  const close = () => {
+  const close = useCallback(() => {
     setDialog(null);
     setChosen(null);
     setBackup(null);
-  };
-  const signOut = () => {
+  }, []);
+  const signOut = useCallback(() => {
     clearCachedBook();
     setLogin(true);
     setBook(null);
@@ -175,7 +184,7 @@ export function FinanceApp() {
     setPage("home");
     setPeriod(currentMonthKey());
     setBank(false);
-  };
+  }, [close]);
   useEffect(() => {
     if (login) return;
     const controller = new AbortController();
@@ -205,7 +214,7 @@ export function FinanceApp() {
     }
     void open();
     return () => controller.abort();
-  }, [version, login]);
+  }, [version, login, signOut]);
   useEffect(() => {
     function sync() {
       if (!login && !dialog && !bank && !lock.current) reload();
@@ -270,7 +279,10 @@ export function FinanceApp() {
     close();
   }
   const shown = login ? null : (book ?? cachedBook);
-  const entries = useMemo(() => shown?.entries.filter((e) => inPeriod(e.occurredOn, period)) ?? [], [shown, period]);
+  const entries = useMemo(
+    () => shown?.entries.filter((e) => inPeriod(e.occurredOn, period)) ?? [],
+    [shown, period],
+  );
   const moves = useMemo(
     () => shown?.reserveMoves.filter((e) => inPeriod(e.occurredOn, period)) ?? [],
     [shown, period],
@@ -308,7 +320,7 @@ export function FinanceApp() {
         </main>
       </div>
     );
-  const g = summarize(entries, shown.reserveMoves, period);
+  const g = summarize(shown.entries, shown.reserveMoves, period);
   const budgets = Object.fromEntries(shown.budgets.map((b) => [b.category, b.limitCents]));
   const all = period === "ALL";
   const month = monthNames[Number(period.slice(5)) - 1] ?? "";
@@ -391,7 +403,9 @@ export function FinanceApp() {
             </button>
             <span className="vline" />
             <DropdownMenu>
-              <DropdownMenuTrigger render={<button aria-label="Conta, dados e exportação" className="account" />}>
+              <DropdownMenuTrigger
+                render={<button aria-label="Conta, dados e exportação" className="account" />}
+              >
                 <span className="avatar">{initials}</span>
                 <span className="family">
                   {home ? "Minha família" : shown.simulated ? "Conta local" : shown.viewerName}
@@ -499,11 +513,19 @@ export function FinanceApp() {
             >
               <ChevronLeft className="gi gsmall" />
             </button>
-            <button className="monthtrigger" aria-label="Escolher mês e ano" onClick={() => setDialog("period")}>
+            <button
+              className="monthtrigger"
+              aria-label="Escolher mês e ano"
+              onClick={() => setDialog("period")}
+            >
               <strong>
                 <CalendarDays className="gi gsmall" />
-                <span className="fulldate">{all ? "Todos os períodos" : month + " " + period.slice(0, 4)}</span>
-                <span className="shortdate">{all ? "Todos" : month.slice(0, 3) + " " + period.slice(0, 4)}</span>
+                <span className="fulldate">
+                  {all ? "Todos os períodos" : month + " " + period.slice(0, 4)}
+                </span>
+                <span className="shortdate">
+                  {all ? "Todos" : month.slice(0, 3) + " " + period.slice(0, 4)}
+                </span>
               </strong>
             </button>
             <button
@@ -543,6 +565,7 @@ export function FinanceApp() {
             summary={g}
             hidden={hidden}
             openEntry={showEntry}
+            openPocket={() => setDialog("pocket")}
             openMove={() => setDialog("reserve")}
             showList={(due) => navigate("entries", due)}
             showEvolution={() => navigate("evolution")}
@@ -571,7 +594,16 @@ export function FinanceApp() {
         )}
         {page === "evolution" && (
           <>
-            {!all && <CashChart period={period} entries={entries} moves={moves} hidden={hidden} />}
+            {!all && (
+              <CashChart
+                opening={g.opening}
+                overdue={g.overdue}
+                period={period}
+                entries={entries}
+                moves={moves}
+                hidden={hidden}
+              />
+            )}
             {hidden ? (
               <div className="pnl nada">Valores ocultos</div>
             ) : (
@@ -611,10 +643,13 @@ export function FinanceApp() {
         {navLink("evolution", true)}
         {navLink("budget", true)}
       </nav>
-      <BankImport open={bank} onOpenChange={setBank} onImported={reload} />
+      <BankImport entries={shown.entries} open={bank} onOpenChange={setBank} onImported={reload} />
       {dialog === "period" && <Picker period={period} choose={choose} close={close} />}
+      {dialog === "pocket" && <PocketForm {...shared} />}
       {dialog === "reserve" && <ReserveForm {...shared} />}
-      {dialog === "entry" && chosen && <EntryDetail {...shared} entry={chosen} edit={() => setDialog("edit")} />}
+      {dialog === "entry" && chosen && (
+        <EntryDetail {...shared} entry={chosen} edit={() => setDialog("edit")} />
+      )}
       {(dialog === "new" || dialog === "edit") && (
         <EntryForm {...shared} entry={dialog === "edit" ? chosen : null} />
       )}

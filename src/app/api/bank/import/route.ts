@@ -16,16 +16,22 @@ export async function POST(request: Request) {
     return json({ error: "Não entendi os lançamentos." }, 400);
   }
   const source = body && typeof body === "object" ? (body as { rows?: unknown }).rows : null;
-  if (!Array.isArray(source) || source.length === 0) return json({ error: "Nenhum lançamento selecionado." }, 400);
+  if (!Array.isArray(source) || source.length === 0)
+    return json({ error: "Nenhum lançamento selecionado." }, 400);
   if (source.length > 500) return json({ error: "Importe no máximo 500 lançamentos por vez." }, 400);
   const rows: ParsedMovement[] = [];
   for (const item of source) {
     if (!item || typeof item !== "object") return json({ error: "Há um lançamento inválido." }, 400);
     const record = item as Record<string, unknown>;
-    if (typeof record.occurredOn !== "string" || typeof record.description !== "string" || typeof record.amountCents !== "number") {
+    if (
+      typeof record.occurredOn !== "string" ||
+      typeof record.description !== "string" ||
+      typeof record.amountCents !== "number"
+    ) {
       return json({ error: "Há um lançamento inválido." }, 400);
     }
-    const signed = record.kind === "expense" ? -record.amountCents : record.kind === "income" ? record.amountCents : null;
+    const signed =
+      record.kind === "expense" ? -record.amountCents : record.kind === "income" ? record.amountCents : null;
     if (signed == null) return json({ error: "Há um lançamento inválido." }, 400);
     const row = movementFromParts({
       occurredOn: record.occurredOn,
@@ -35,6 +41,7 @@ export async function POST(request: Request) {
       fitId: typeof record.externalId === "string" ? record.externalId : undefined,
     });
     if (!row) return json({ error: "Há um lançamento com data ou valor inválido." }, 400);
+    if (typeof record.matchId === "string" && record.matchId) row.matchId = record.matchId;
     rows.push(row);
   }
   try {

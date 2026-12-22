@@ -1,5 +1,6 @@
+import { cashDelta } from "@/lib/reserve";
 import { sql, withBookLock } from "@/lib/db";
-import { summarize, validateHistory, type Move, type SavedMove } from "@/lib/reserve";
+import { validateHistory, type Move, type SavedMove } from "@/lib/reserve";
 
 type Scope = { owner: string; stage: string };
 
@@ -34,14 +35,15 @@ export function addMove(scope: Scope, move: Move) {
     const error = validateHistory([...existing, move]);
     if (error) return error;
     if (move.kind === "deposit") {
-      const month = move.occurredOn.slice(0, 7);
       const result = await sql<{ net: string }>(
         `select coalesce(sum(case when kind='income' then amount_cents else -amount_cents end),0) as net
-           from entries where owner=$1 and stage=$2 and status='pago' and to_char(occurred_on,'YYYY-MM')=$3`,
-        [scope.owner, scope.stage, month],
+           from entries where owner=$1 and stage=$2 and status='pago' and occurred_on<=$3::date and category not in ('Rendimento do Porquinho','Correção do Porquinho','Saldo inicial do Porquinho')`,
+        [scope.owner, scope.stage, move.occurredOn],
       );
-      const available = Number(result[0].net) + summarize([], existing, month).transfer;
-      if (move.amountCents > available) return "O valor ultrapassa o saldo realizado neste mês.";
+      const available =
+        Number(result[0].net) +
+        existing.reduce((n, m) => (m.occurredOn <= move.occurredOn ? n + cashDelta(m) : n), 0);
+      if (move.amountCents > available) return "O valor ultrapassa o saldo acumulado em conta.";
     }
     await insertMoves(scope, [move]);
     return null;
@@ -55,7 +57,11 @@ export function removeMove(scope: Scope, id: string) {
     if (remaining.length === moves.length) return "Movimentação não encontrada.";
     const error = validateHistory(remaining);
     if (error) return error;
-    await sql("delete from reserve_moves where owner=$1 and stage=$2 and id=$3", [scope.owner, scope.stage, id]);
+    await sql("delete from reserve_moves where owner=$1 and stage=$2 and id=$3", [
+      scope.owner,
+      scope.stage,
+      id,
+    ]);
     return null;
   });
 }
