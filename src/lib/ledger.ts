@@ -1,6 +1,6 @@
 import { readMoves, insertMoves } from "@/lib/reserve-store";
 import type { Move, SavedMove } from "@/lib/reserve";
-import { isPublishedApp, sql, transaction, withBookLock } from "@/lib/db";
+import { isPublishedApp, sql, withBookLock } from "@/lib/db";
 import {
   EXAMPLE_BUDGETS,
   EXAMPLE_ENTRIES,
@@ -104,8 +104,12 @@ export function parseBudget(
   return { ok: true, value: { category, limitCents, month } };
 }
 
+function seedLocally(): boolean {
+  return !isPublishedApp() && (process.env.VERCEL ?? "").trim() === "";
+}
+
 export async function loadMonth(scope: Scope, month: string): Promise<MonthView> {
-  if (!isPublishedApp()) await ensureSamples(scope);
+  if (seedLocally()) await ensureSamples(scope);
   const bounds = monthBounds(month);
   const [entries, budgets, yearRows, historyRows, carriedRows, sampleRows] = await Promise.all([
     sql<EntryRow>(
@@ -388,48 +392,46 @@ export type BookView = {
 };
 
 export async function loadBook(scope: Scope): Promise<BookView> {
-  return transaction(async () => {
-    if (!isPublishedApp()) await ensureSamples(scope);
-    const [entries, budgets, settingsRows, sampleRows, reserveMoves] = await Promise.all([
-      sql<EntryRow>(
-        `select id, kind, description, category, status, amount_cents as "amountCents", occurred_on::text as "occurredOn", sample, k.fingerprint
-         from entries e left join bank_keys k on k.owner=e.owner and k.stage=e.stage and k.entry_id=e.id
-         where e.owner = $1 and e.stage = $2
-         order by occurred_on desc, created_at desc, e.id`,
-        [scope.owner, scope.stage],
-      ),
-      sql<{ category: string; limitCents: number }>(
-        `select category, limit_cents as "limitCents"
-         from budgets
-         where owner = $1 and stage = $2 and year_month = $3
-         order by category`,
-        [scope.owner, scope.stage, STANDING_MONTH],
-      ),
-      sql<{ enabled: boolean; mode: string; scope: string }>(
-        `select enabled, mode, scope from accumulate_settings where owner = $1 and stage = $2`,
-        [scope.owner, scope.stage],
-      ),
-      sql<{ n: number }>(`select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`, [
-        scope.owner,
-        scope.stage,
-      ]),
-      readMoves(scope),
-    ]);
-    const saved = settingsRows[0];
-    return {
-      viewerName: scope.name,
-      simulated: scope.simulated,
-      reserveMoves,
-      hasSamples: Number(sampleRows[0]?.n ?? 0) > 0,
-      entries: entries.map(normalizeEntry),
-      budgets: budgets.map((budget) => ({ category: budget.category, limitCents: Number(budget.limitCents) })),
-      settings: {
-        enabled: saved ? Boolean(saved.enabled) : DEFAULT_SETTINGS.enabled,
-        mode: saved?.mode === "continuous_net" ? "continuous_net" : "positive_only",
-        scope: saved?.scope === "paid_only" ? "paid_only" : "all",
-      },
-    };
-  });
+  if (seedLocally()) await ensureSamples(scope);
+  const [entries, budgets, settingsRows, sampleRows, reserveMoves] = await Promise.all([
+    sql<EntryRow>(
+      `select id, kind, description, category, status, amount_cents as "amountCents", occurred_on::text as "occurredOn", sample, k.fingerprint
+       from entries e left join bank_keys k on k.owner=e.owner and k.stage=e.stage and k.entry_id=e.id
+       where e.owner = $1 and e.stage = $2
+       order by occurred_on desc, created_at desc, e.id`,
+      [scope.owner, scope.stage],
+    ),
+    sql<{ category: string; limitCents: number }>(
+      `select category, limit_cents as "limitCents"
+       from budgets
+       where owner = $1 and stage = $2 and year_month = $3
+       order by category`,
+      [scope.owner, scope.stage, STANDING_MONTH],
+    ),
+    sql<{ enabled: boolean; mode: string; scope: string }>(
+      `select enabled, mode, scope from accumulate_settings where owner = $1 and stage = $2`,
+      [scope.owner, scope.stage],
+    ),
+    sql<{ n: number }>(`select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`, [
+      scope.owner,
+      scope.stage,
+    ]),
+    readMoves(scope),
+  ]);
+  const saved = settingsRows[0];
+  return {
+    viewerName: scope.name,
+    simulated: scope.simulated,
+    reserveMoves,
+    hasSamples: Number(sampleRows[0]?.n ?? 0) > 0,
+    entries: entries.map(normalizeEntry),
+    budgets: budgets.map((budget) => ({ category: budget.category, limitCents: Number(budget.limitCents) })),
+    settings: {
+      enabled: saved ? Boolean(saved.enabled) : DEFAULT_SETTINGS.enabled,
+      mode: saved?.mode === "continuous_net" ? "continuous_net" : "positive_only",
+      scope: saved?.scope === "paid_only" ? "paid_only" : "all",
+    },
+  };
 }
 
 export function parseSettings(

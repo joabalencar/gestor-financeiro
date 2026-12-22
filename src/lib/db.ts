@@ -33,7 +33,7 @@ async function database() {
     const local = /localhost|127\.0\.0\.1/.test(databaseUrl);
     cache.dbPool ??= new pg.Pool({
       connectionString: databaseUrl,
-      max: 1,
+      max: 5,
       ssl: local ? undefined : { rejectUnauthorized: false },
     });
     return cache.dbPool;
@@ -48,12 +48,23 @@ async function database() {
   return cache.dbLocal;
 }
 
+let localQueue = Promise.resolve();
+
+function enqueueLocal<T>(run: () => Promise<T>): Promise<T> {
+  const next = localQueue.then(run, run);
+  localQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 export async function sql<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
   const query = transactionQuery.getStore();
   if (query) return query<T>(text, params);
   const db = await database();
   if (db instanceof pg.Pool) return (await db.query(text, params)).rows as T[];
-  return (await db.query<T>(text, params)).rows;
+  return enqueueLocal(async () => (await db.query<T>(text, params)).rows);
 }
 
 // Keep every helper within an operation on the same connection, including PGlite.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   CalendarDays,
   ChartNoAxesCombined,
@@ -60,6 +60,52 @@ type DialogState =
   | null;
 type Home = { code: string; householdName: string };
 const icons = { home: LayoutGrid, entries: List, evolution: ChartNoAxesCombined, budget: ChartPie };
+const BOOK_CACHE = "gf-book";
+let cachedSnapshot: BookView | null | undefined;
+
+function readCachedBook(): BookView | null {
+  if (cachedSnapshot !== undefined) return cachedSnapshot;
+  try {
+    const raw = localStorage.getItem(BOOK_CACHE);
+    if (!raw) {
+      cachedSnapshot = null;
+      return null;
+    }
+    const data = JSON.parse(raw) as BookView;
+    cachedSnapshot =
+      data && Array.isArray(data.entries) && Array.isArray(data.reserveMoves) && data.settings ? data : null;
+    return cachedSnapshot;
+  } catch {
+    cachedSnapshot = null;
+    return null;
+  }
+}
+
+function writeCachedBook(book: BookView) {
+  cachedSnapshot = book;
+  try {
+    localStorage.setItem(BOOK_CACHE, JSON.stringify(book));
+  } catch {
+    /* quota or private mode */
+  }
+}
+
+function clearCachedBook() {
+  cachedSnapshot = null;
+  try {
+    localStorage.removeItem(BOOK_CACHE);
+  } catch {
+    /* ignore */
+  }
+}
+
+function subscribeBookCache() {
+  return () => {};
+}
+
+function serverBookCache() {
+  return null;
+}
 
 function Picker({ period, choose, close }: { period: string; choose: (ym: string) => void; close: () => void }) {
   const [year, setYear] = useState(Number((period === "ALL" ? currentMonthKey() : period).slice(0, 4)));
@@ -97,6 +143,7 @@ function Picker({ period, choose, close }: { period: string; choose: (ym: string
 
 export function FinanceApp() {
   const [book, setBook] = useState<BookView | null>(null);
+  const cachedBook = useSyncExternalStore(subscribeBookCache, readCachedBook, serverBookCache);
   const [home, setHome] = useState<Home | null>(null);
   const [login, setLogin] = useState(false);
   const [error, setError] = useState("");
@@ -119,6 +166,7 @@ export function FinanceApp() {
     setBackup(null);
   };
   const signOut = () => {
+    clearCachedBook();
     setLogin(true);
     setBook(null);
     setHome(null);
@@ -134,7 +182,10 @@ export function FinanceApp() {
     const signal = controller.signal;
     async function open() {
       try {
-        const res = await fetch("/api/book", { signal, cache: "no-store" });
+        const [res, session] = await Promise.all([
+          fetch("/api/book", { signal, cache: "no-store" }),
+          fetch("/api/auth", { signal, cache: "no-store" }).catch(() => null),
+        ]);
         if (signal.aborted) return;
         if (res.status === 401) {
           signOut();
@@ -144,8 +195,8 @@ export function FinanceApp() {
         const data: BookView = await res.json();
         if (signal.aborted) return;
         setBook(data);
+        writeCachedBook(data);
         setError("");
-        const session = await fetch("/api/auth", { signal, cache: "no-store" }).catch(() => null);
         const who = session?.ok ? await session.json().catch(() => null) : null;
         if (!signal.aborted) setHome(who?.code ? who : null);
       } catch {
@@ -218,14 +269,15 @@ export function FinanceApp() {
     setPeriod(ym);
     close();
   }
-  const entries = useMemo(() => book?.entries.filter((e) => inPeriod(e.occurredOn, period)) ?? [], [book, period]);
+  const shown = login ? null : (book ?? cachedBook);
+  const entries = useMemo(() => shown?.entries.filter((e) => inPeriod(e.occurredOn, period)) ?? [], [shown, period]);
   const moves = useMemo(
-    () => book?.reserveMoves.filter((e) => inPeriod(e.occurredOn, period)) ?? [],
-    [book, period],
+    () => shown?.reserveMoves.filter((e) => inPeriod(e.occurredOn, period)) ?? [],
+    [shown, period],
   );
   const ledger = useMemo(
-    () => (book ? buildMonthlyLedger(book.entries, book.settings, period) : []),
-    [book, period],
+    () => (shown ? buildMonthlyLedger(shown.entries, shown.settings, period) : []),
+    [shown, period],
   );
   const filtered = useMemo(() => filterEntries(entries, filters), [entries, filters]);
   if (login)
@@ -238,7 +290,7 @@ export function FinanceApp() {
         }}
       />
     );
-  if (!book)
+  if (!shown)
     return (
       <div className="gf-app">
         <div className="upper">
@@ -256,11 +308,11 @@ export function FinanceApp() {
         </main>
       </div>
     );
-  const g = summarize(entries, book.reserveMoves, period);
-  const budgets = Object.fromEntries(book.budgets.map((b) => [b.category, b.limitCents]));
+  const g = summarize(entries, shown.reserveMoves, period);
+  const budgets = Object.fromEntries(shown.budgets.map((b) => [b.category, b.limitCents]));
   const all = period === "ALL";
   const month = monthNames[Number(period.slice(5)) - 1] ?? "";
-  const shared = { period, book, busy, close, mutate, hidden };
+  const shared = { period, book: shown, busy, close, mutate, hidden };
   const navLink = (key: Page, mobile = false) => {
     const Icon = icons[key];
     return (
@@ -272,7 +324,7 @@ export function FinanceApp() {
   };
   const reportRows = page === "entries" ? filtered : entries;
   const initials =
-    book.viewerName
+    shown.viewerName
       .trim()
       .split(/\s+/)
       .slice(0, 2)
@@ -342,13 +394,13 @@ export function FinanceApp() {
               <DropdownMenuTrigger render={<button aria-label="Conta, dados e exportação" className="account" />}>
                 <span className="avatar">{initials}</span>
                 <span className="family">
-                  {home ? "Minha família" : book.simulated ? "Conta local" : book.viewerName}
+                  {home ? "Minha família" : shown.simulated ? "Conta local" : shown.viewerName}
                 </span>
                 <ChevronDown className="gi gsmall" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="gf-menu w-64">
                 <div className="px-2 py-2 text-sm font-semibold wrap-anywhere">
-                  {book.viewerName}
+                  {shown.viewerName}
                   {home && (
                     <p className="mt-1 text-xs font-normal text-slate-600">
                       {home.householdName} · {home.code}
@@ -388,7 +440,7 @@ export function FinanceApp() {
                   <FileSpreadsheet />
                   Exportar {page === "entries" ? "seleção" : "período"} (CSV)
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => exportBackup(book)}>
+                <DropdownMenuItem onClick={() => exportBackup(shown)}>
                   <FileJson />
                   Backup completo (JSON)
                 </DropdownMenuItem>
@@ -475,7 +527,7 @@ export function FinanceApp() {
             </button>
           </div>
         )}
-        {book.hasSamples && (
+        {shown.hasSamples && (
           <div className="gf-banner">
             Dados de demonstração · Out a Dez de 2026
             <button className="textact" onClick={() => setDialog("samples")}>
@@ -525,7 +577,7 @@ export function FinanceApp() {
             ) : (
               <MonthlyReport
                 ledger={ledger}
-                settings={book.settings}
+                settings={shown.settings}
                 selectedYm={period}
                 busy={busy}
                 save={(settings) => void mutate("/api/settings", "PUT", settings, "Regra salva.")}
@@ -568,7 +620,7 @@ export function FinanceApp() {
       )}
       {confirm && (
         <Modal title={confirm.title} description={confirm.message} close={close} busy={busy}>
-          <button className="gf-outline" onClick={() => exportBackup(book)}>
+          <button className="gf-outline" onClick={() => exportBackup(shown)}>
             <Download size={16} />
             Baixar backup antes de continuar
           </button>
