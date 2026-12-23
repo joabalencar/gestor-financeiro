@@ -102,14 +102,18 @@ export async function downloadInter(
             body: JSON.stringify({ clientId: config.clientId, clientSecret: config.clientSecret }),
           }),
     });
-    if (!res.ok)
+    if (!res.ok) {
+      const resource = path.split("?")[0].replace(/^\/items\/[^/]+$/, "/items/:id");
+      console.error("[Pluggy] request failed", { resource, status: res.status });
       throw new SyncError(
+
         [401, 403, 404].includes(res.status)
           ? "Confira as credenciais e a autorização do Inter no Pluggy Passport."
           : res.status === 429
             ? "Limite da Pluggy atingido. Tente mais tarde."
             : "A Pluggy não respondeu como esperado. Tente novamente.",
       );
+    }
     return (await res.json()) as T;
   }
   const { apiKey } = await request<{ apiKey: string }>("/auth");
