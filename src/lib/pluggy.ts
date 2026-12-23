@@ -118,12 +118,12 @@ export async function downloadInter(
   }
   const { apiKey } = await request<{ apiKey: string }>("/auth");
   if (!apiKey) throw new SyncError(invalid);
-  const item = await request<{ status: string; connector: { name: string } }>(
+  // Passport's configured Item ID is the authorized connection. Connector names
+  // can vary in Pluggy responses, so scope every subsequent request to that Item ID.
+  const item = await request<{ status: string }>(
     "/items/" + encodeURIComponent(config.itemId),
     apiKey,
   );
-  if (!/\binter\b/i.test(item.connector?.name ?? ""))
-    throw new SyncError("Selecione a conexão do Banco Inter no Passport.");
   if (item.status !== "UPDATED")
     throw new SyncError(
       "Conexão ainda não atualizada. Verifique o consentimento e o estado do Inter no Passport.",
