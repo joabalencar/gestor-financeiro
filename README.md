@@ -63,3 +63,20 @@ npm start
 Com Node 24 e as dependências instaladas, execute `node scripts/check-statement.mjs` e `node scripts/check-pocket.mjs`. O segundo teste usa um banco temporário em memória e aceita o caminho de um PDF textual do Inter como argumento opcional. Os comandos npm de desenvolvimento e compilação preparam o leitor PDF.js. A produção usa Webpack e fontes locais.
 
 Para verificar a abertura, execute `node scripts/check-opening.mjs`. O teste cobre reimportação, correção sem novos movimentos, abertura manual, backup, concorrência e períodos sobrepostos nas duas ordens.
+
+## Inter via Pluggy Passport
+
+No perfil do titular, abra **Importar extrato do banco → Inter · Pluggy**. Use **Copiar configuração da Vercel** e cole o modelo no editor de variáveis da Vercel, no ambiente Production. A cópia contém o identificador do membro e uma chave aleatória para o agendamento. Mantenha esses dados em sigilo. Configure as cinco variáveis somente no servidor.
+
+- PLUGGY_MEMBER_ID identifica o titular pelo perfil do Gestor. Não use o código da família.
+- CRON_SECRET é a chave gerada para autenticar a Vercel. Use pelo menos 24 caracteres aleatórios.
+- PLUGGY_CLIENT_ID e PLUGGY_CLIENT_SECRET vêm do acesso pessoal via API do Passport.
+- PLUGGY_ITEM_ID identifica a conexão Inter marcada como disponível na API.
+
+Salve e publique novamente. Entre no mesmo perfil, escolha a data de início e ative. A consulta diária ocorre na janela das 8h de Brasília. Sincronizar agora consulta o último extrato disponível na Pluggy. Não força atualização no banco. Se a autorização expirar, confira o Passport.
+
+A primeira consulta lê os lançamentos efetivados a partir da data selecionada. As próximas incluem os últimos 14 dias anteriores ao último sucesso. O saldo da conta corrente informado pela Pluggy aparece separado do Porquinho e não sobrescreve saldos do Gestor. Use o PDF anterior para conferir a abertura. Correções e exclusões retroativas no banco exigem revisão manual. Uma única conta corrente Inter em reais é aceita.
+
+O modo privado é o padrão. Apenas o perfil vinculado vê o extrato no painel, que mostra até 200 linhas. Os registros privados ficam no banco do projeto e fora do backup familiar. Para enviar novos lançamentos à planilha compartilhada, confirme antes que seu plano permite esse uso. Pausar interrompe novas consultas e permite alterar o modo. Registros privados já recebidos permanecem privados. A restauração ou limpeza da planilha pausa a integração e não remove o extrato pessoal. Para revogar o acesso, desmarque a conexão no Passport e remova as variáveis do projeto.
+
+Teste com dados simulados e banco em memória pelo comando `node scripts/check-pluggy.mjs`.

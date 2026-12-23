@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { InterPanel } from "./inter-panel";
 import { Landmark } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ export function BankImport({
   onImported: () => void;
 }) {
   const [check, setCheck] = useState<(Opening & { closing: number }) | null>(null);
-  const [tab, setTab] = useState<"file" | "api">("file");
+  const [tab, setTab] = useState<"file" | "api" | "inter">("file");
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -228,13 +229,24 @@ export function BankImport({
           </button>
           <button
             type="button"
+            onClick={() => setTab("inter")}
+            className={`h-8 flex-1 rounded text-sm font-medium ${tab === "inter" ? "bg-white text-orange-800 shadow-sm" : "text-slate-500"}`}
+          >
+            Inter · Pluggy
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("api")}
             className={`h-8 flex-1 rounded text-sm font-medium ${tab === "api" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}
           >
             API
           </button>
         </div>
-        {tab === "file" ? (
+        {tab === "inter" ? (
+          open ? (
+            <InterPanel reload={onImported} />
+          ) : null
+        ) : tab === "file" ? (
           <div className="flex flex-col gap-3">
             <label className="flex h-10 cursor-pointer items-center justify-center rounded-md border border-dashed border-slate-300 bg-slate-50 text-sm font-medium text-slate-700 hover:bg-slate-100">
               {reading ? "Lendo extrato…" : "Escolher PDF do Inter, OFX ou CSV"}

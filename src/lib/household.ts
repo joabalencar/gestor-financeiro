@@ -80,7 +80,7 @@ export async function revokeSession(request: Request): Promise<void> {
   await sql(`delete from sessions where token_hash = $1`, [hashToken(token)]);
 }
 
-export async function readSession(request: Request): Promise<HouseholdSession | null> {
+export async function readSession(request: Request): Promise<(HouseholdSession & {memberId:string}) | null> {
   const token = readCookie(request, COOKIE);
   if (!token || token.length < 20 || token.length > 120) return null;
   const rows = await sql<MemberRow>(
@@ -93,7 +93,7 @@ export async function readSession(request: Request): Promise<HouseholdSession | 
   );
   const row = rows[0];
   if (!row) return null;
-  return { name: row.name, householdId: row.householdId, householdName: row.householdName, code: formatCode(row.code) };
+  return { memberId:row.id,name: row.name, householdId: row.householdId, householdName: row.householdName, code: formatCode(row.code) };
 }
 
 export function sessionCookie(token: string, request: Request): string {

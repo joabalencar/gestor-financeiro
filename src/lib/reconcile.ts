@@ -46,7 +46,10 @@ export function reconcile(rows: (ParsedMovement & { duplicate: boolean })[], ent
       clean(e.description) === clean(row.description) || (row.category === PIG && e.category === PIG);
     const duplicate = row.duplicate;
     const suspect =
-      !duplicate && possible.some((e) => e.status === "pago" && e.occurredOn === row.occurredOn && same(e));
+      !duplicate &&
+      possible.some(
+        (e) => e.status === "pago" && e.occurredOn === row.occurredOn && (same(e) || !!e.fingerprint),
+      );
     const options = possible.filter(
       (e) =>
         !e.fingerprint &&

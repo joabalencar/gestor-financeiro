@@ -483,8 +483,18 @@ export async function saveSettings(scope: Scope, settings: AccumulateSettings): 
   );
 }
 
+async function pauseInter(scope: Scope) {
+  if (scope.stage === "production" && scope.owner.startsWith("home:")) {
+    await sql(
+      "update inter_feed set active=false,share=false,revision=revision+1 where member_id in (select id from members where household_id=$1)",
+      [scope.owner.slice(5)],
+    );
+  }
+}
+
 export async function clearBook(scope: Scope): Promise<void> {
   return withBookLock(scope, async () => {
+    await pauseInter(scope);
     await sql("delete from reserve_moves where owner=$1 and stage=$2", [scope.owner, scope.stage]);
     await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
     await sql(`delete from budgets where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
@@ -495,6 +505,7 @@ export async function clearBook(scope: Scope): Promise<void> {
 
 export async function restoreExamples(scope: Scope): Promise<void> {
   return withBookLock(scope, async () => {
+    await pauseInter(scope);
     await sql("delete from reserve_moves where owner=$1 and stage=$2", [scope.owner, scope.stage]);
     await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
     await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
@@ -517,6 +528,7 @@ export async function replaceBook(
   moves: Move[],
 ): Promise<{ error: string; status: number } | { ok: true }> {
   return withBookLock(scope, async () => {
+    await pauseInter(scope);
     await sql("delete from reserve_moves where owner=$1 and stage=$2", [scope.owner, scope.stage]);
     await sql(`delete from entries where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
     await sql(`delete from bank_keys where owner = $1 and stage = $2`, [scope.owner, scope.stage]);
