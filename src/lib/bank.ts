@@ -10,7 +10,7 @@ import { movementFromParts, parseDate, parseSignedCents, type ParsedMovement } f
 
 const MAX_PER_MONTH = 2_000;
 
-type Scope = { owner: string; stage: string };
+type Scope = { owner: string; stage: string; name?: string; source?: "Inter" | "Arquivo" };
 
 export async function knownFingerprints(scope: Scope, fingerprints: string[]): Promise<Set<string>> {
   const known = new Set<string>();
@@ -101,7 +101,7 @@ export async function importMovements(
       if (plan.write) {
         const id = crypto.randomUUID();
         await sql(
-          `insert into entries(id,owner,stage,kind,description,category,amount_cents,occurred_on,status,sample) values($1,$2,$3,$4,$5,$6,$7,$8::date,'pago',false)`,
+          `insert into entries(id,owner,stage,kind,description,category,amount_cents,occurred_on,status,sample,recorded_by,entry_source) values($1,$2,$3,$4,$5,$6,$7,$8::date,'pago',false,$9,$10)`,
           [
             id,
             scope.owner,
@@ -111,6 +111,8 @@ export async function importMovements(
             ACCOUNT,
             Math.abs(pdf.opening),
             pdf.start,
+            scope.name || null,
+            scope.source ?? "Arquivo",
           ],
         );
         const key = createHash("sha256")
@@ -130,13 +132,13 @@ export async function importMovements(
       const id = row.matchId || crypto.randomUUID();
       if (row.matchId) {
         await sql(
-          "update entries set status='pago',occurred_on=$4::date where owner=$1 and stage=$2 and id=$3",
-          [scope.owner, scope.stage, id, row.occurredOn],
+          "update entries set status='pago',occurred_on=$4::date, recorded_by=coalesce(recorded_by,$5),entry_source=$6 where owner=$1 and stage=$2 and id=$3",
+          [scope.owner, scope.stage, id, row.occurredOn, scope.name || null, scope.source ?? "API"],
         );
       } else
         await sql(
-          `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)
-       values ($1, $2, $3, $4, $5, $6, $7, $8::date, 'pago', false)`,
+          `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample, recorded_by,entry_source)
+       values ($1, $2, $3, $4, $5, $6, $7, $8::date, 'pago', false,$9,$10)`,
           [
             id,
             scope.owner,
@@ -146,6 +148,8 @@ export async function importMovements(
             row.category,
             row.amountCents,
             row.occurredOn,
+            scope.name || null,
+            scope.source ?? "API",
           ],
         );
       const stored = await sql<{ fingerprint: string }>(

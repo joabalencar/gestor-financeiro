@@ -1,7 +1,7 @@
 import { readSession } from "@/lib/household";
 import { json, readJson, rejectCrossSite } from "@/lib/guard";
 import { credentials, SyncError } from "@/lib/pluggy";
-import { configure, decide, status, sync } from "@/lib/inter-sync";
+import { configure, decide, status, sync, currentBalance } from "@/lib/inter-sync";
 export const maxDuration = 60;
 async function handle(req: Request) {
   try {
@@ -13,6 +13,8 @@ async function handle(req: Request) {
       if (req.method !== "GET") return json({ error: "Conexão indisponível." }, 403);
       return json({ ready: false, member: session.memberId, other: !!c && c.member !== session.memberId });
     }
+    if (req.method === "GET" && new URL(req.url).searchParams.get("view") === "balance")
+      return json(await currentBalance(c));
     if (req.method === "POST") {
       const body = await readJson(req);
       if (body instanceof Response) return body;

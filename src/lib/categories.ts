@@ -14,14 +14,14 @@ export const EXPENSE_CATEGORIES = [
 export const CATEGORY_COLORS: Record<string, string> = {
   Salário: "#047857",
   "Renda Extra/Plantão": "#0f766e",
-  Moradia: "#1e3a8a",
-  Alimentação: "#2563eb",
-  Transporte: "#0e7490",
+  Moradia: "#3268ee",
+  Alimentação: "#8b60eb",
+  Transporte: "#18b8a6",
   "Contas Fixas": "#475569",
-  Saúde: "#7c3aed",
+  Saúde: "#e15475",
   Lazer: "#93c5fd",
   Investimentos: "#0d9488",
-  Outros: "#94a3b8",
+  Outros: "#faac4b",
 };
 
 export function categoriesFor(kind: "income" | "expense"): readonly string[] {

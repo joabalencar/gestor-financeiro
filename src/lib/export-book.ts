@@ -50,6 +50,8 @@ export function exportBackup(book: BookView) {
       amount: e.amountCents / 100,
       amountCents: e.amountCents,
       fingerprint: e.fingerprint,
+      recordedBy: e.recordedBy,
+      source: e.source,
       sample: e.sample || undefined,
     })),
     budgets: Object.fromEntries(book.budgets.map((b) => [b.category, b.limitCents / 100])),

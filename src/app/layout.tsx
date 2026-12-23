@@ -4,6 +4,7 @@ import "@fontsource-variable/jetbrains-mono";
 import { Providers } from "@/components/providers";
 import "./globals.css";
 import "./finance.css";
+import "./overview.css";
 
 export const viewport: Viewport = {
   width: "device-width",

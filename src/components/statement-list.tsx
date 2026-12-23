@@ -7,7 +7,7 @@ import type { FinanceEntry } from "@/lib/finance";
 import { amount, EntryItem } from "./dashboard";
 
 import { neutral, REFUND, incomeOf, expenseOf } from "@/lib/pocket";
-export const emptyFilters = { search: "", kind: "", category: "", status: "", sort: "date-desc" };
+export const emptyFilters = { person: "", search: "", kind: "", category: "", status: "", sort: "date-desc" };
 export type Filters = typeof emptyFilters;
 export function filterEntries(entries: FinanceEntry[], f: Filters) {
   const fold = (s: string) =>
@@ -19,6 +19,7 @@ export function filterEntries(entries: FinanceEntry[], f: Filters) {
   return entries
     .filter(
       (e) =>
+        (!f.person || (f.person === "?" ? !e.recordedBy : f.person === ":" + e.recordedBy)) &&
         (!f.kind ||
           f.kind === (neutral(e.category) ? "internal" : e.category === REFUND ? "refund" : e.kind)) &&
         (!f.status || f.status === e.status) &&
@@ -34,6 +35,7 @@ export function filterEntries(entries: FinanceEntry[], f: Filters) {
 }
 export function StatementList({
   period,
+  members = [],
   entries,
   filtered,
   filters,
@@ -44,6 +46,7 @@ export function StatementList({
   busy,
 }: {
   period: string;
+  members?: string[];
   entries: FinanceEntry[];
   filtered: FinanceEntry[];
   filters: Filters;
@@ -64,6 +67,10 @@ export function StatementList({
   const cats = [
     ...new Set([...categoriesFor("income"), ...categoriesFor("expense"), ...entries.map((e) => e.category)]),
   ];
+  const authors = [
+    ...new Set([...members, ...entries.map((e) => e.recordedBy).filter((v): v is string => !!v)]),
+  ];
+  const slice = filtered.slice(idx * size, (idx + 1) * size);
   const income = filtered.reduce((t, e) => t + incomeOf(e), 0);
   const expense = filtered.reduce((t, e) => t + expenseOf(e), 0);
   return (
@@ -86,6 +93,23 @@ export function StatementList({
           </button>
         ))}
       </div>
+      {authors.length > 0 && (
+        <div className="family-filter" role="group" aria-label="Filtrar por pessoa">
+          {[
+            ["", "Família"],
+            ...authors.map((a) => [":" + a, a]),
+            ...(entries.some((e) => !e.recordedBy) ? [["?", "Sem identificação"]] : []),
+          ].map(([value, name]) => (
+            <button
+              key={value}
+              aria-pressed={filters.person === value}
+              onClick={() => update({ person: value })}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="gf-filters">
         <label>
           <Search size={16} />
@@ -152,9 +176,11 @@ export function StatementList({
       </div>
       <div className="listrows">
         {filtered.length ? (
-          filtered
-            .slice(idx * size, (idx + 1) * size)
-            .map((e) => (
+          slice.map((e, index) => (
+            <div key={e.id} className="dated-entry">
+              {filters.sort.startsWith("date") && slice[index - 1]?.occurredOn !== e.occurredOn && (
+                <h3>{e.occurredOn.split("-").reverse().join("/")}</h3>
+              )}
               <EntryItem
                 key={e.id}
                 entry={e}
@@ -164,7 +190,8 @@ export function StatementList({
                 toggle={() => toggle(e)}
                 busy={busy}
               />
-            ))
+            </div>
+          ))
         ) : (
           <p className="nada">Nenhum lançamento encontrado.</p>
         )}

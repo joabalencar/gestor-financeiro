@@ -14,6 +14,8 @@ export type FinanceEntry = {
   occurredOn: string;
   sample: boolean;
   fingerprint?: string;
+  recordedBy?: string;
+  source?: "Inter" | "Arquivo" | "API" | "Manual";
 };
 
 export type AccumulateSettings = {

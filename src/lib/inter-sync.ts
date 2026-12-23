@@ -21,13 +21,20 @@ type Feed = {
   warning: string | null;
 };
 type Saved = { payload: BankMovement; state: "private" | "published" | "ignored" | "review" };
-type Scope = { owner: string; stage: string; name: string; simulated: boolean };
+type Scope = { owner: string; stage: string; name: string; simulated: boolean; source: "Inter" };
 export async function target(member: string): Promise<Scope> {
-  const [match] = await sql<{ household_id: string }>("select household_id from members where id=$1", [
-    member,
-  ]);
+  const [match] = await sql<{ household_id: string; name: string }>(
+    "select household_id,name from members where id=$1",
+    [member],
+  );
   if (!match) throw new SyncError("Confira o perfil do titular na Vercel.");
-  return { owner: "home:" + match.household_id, stage: "production", name: "", simulated: false };
+  return {
+    owner: "home:" + match.household_id,
+    stage: "production",
+    name: match.name,
+    simulated: false,
+    source: "Inter",
+  };
 }
 const feedQuery =
   "select active,share,source,since_date::text as since,last_sync as last,revision,balance,account_hash as account,warning from inter_feed where member_id=$1";
@@ -38,8 +45,7 @@ async function readFeed(member: string) {
 async function feed(c: Config) {
   let f = await readFeed(c.member);
   if (!f || f.source === c.source) return f;
-  if (f.last || f.account)
-    throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
+  if (f.last || f.account) throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
   const [rebound] = await sql<Feed>(
     `update inter_feed
      set source=$2,warning=null,revision=revision+1
@@ -53,6 +59,12 @@ async function feed(c: Config) {
   if (f?.source === c.source) return f;
   throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
 }
+export async function currentBalance(c: Config) {
+  const f = await readFeed(c.member);
+  if (!f || f.source !== c.source || !f.last || f.balance === null) return { ready: true, balance: null };
+  return { ready: true, active: f.active, balance: Number(f.balance), last: f.last, warning: !!f.warning };
+}
+
 export async function status(c: Config) {
   const f = await feed(c);
   if (!f) return { ready: true, active: false };

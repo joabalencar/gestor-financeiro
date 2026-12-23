@@ -7,7 +7,8 @@ function normalizeImportItem(item: unknown): unknown {
   if (!item || typeof item !== "object") return item;
   const record = item as Record<string, unknown>;
   const kind =
-    record.kind ?? (record.type === "receita" ? "income" : record.type === "despesa" ? "expense" : record.kind);
+    record.kind ??
+    (record.type === "receita" ? "income" : record.type === "despesa" ? "expense" : record.kind);
   const occurredOn = record.occurredOn ?? record.date;
   const amountCents =
     typeof record.amountCents === "number"
@@ -31,7 +32,11 @@ export async function POST(request: Request) {
   } catch {
     return json({ error: "Arquivo JSON inválido." }, 400);
   }
-  if (!body || typeof body !== "object" || !Array.isArray((body as { transactions?: unknown }).transactions)) {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !Array.isArray((body as { transactions?: unknown }).transactions)
+  ) {
     return json({ error: "Arquivo JSON inválido." }, 400);
   }
   const record = body as {
@@ -61,11 +66,24 @@ export async function POST(request: Request) {
     if (!parsed.ok) return json({ error: parsed.error }, 400);
     const { fingerprint, sample } = item as { fingerprint?: string; sample?: boolean };
     if (fingerprint !== undefined) {
-      if (typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint) || fingerprints.has(fingerprint))
+      if (
+        typeof fingerprint !== "string" ||
+        !/^[a-f0-9]{64}$/.test(fingerprint) ||
+        fingerprints.has(fingerprint)
+      )
         return json({ error: "Identificação bancária inválida ou repetida." }, 400);
       fingerprints.add(fingerprint);
     }
-    entries.push({ ...parsed.value, fingerprint, sample: sample === true });
+    const meta = item as Record<string, unknown>;
+    const recordedBy = typeof meta.recordedBy === "string" ? meta.recordedBy.trim().slice(0, 40) : undefined;
+    const source: import("@/lib/finance").FinanceEntry["source"] =
+      meta.source === "Inter" ||
+      meta.source === "Manual" ||
+      meta.source === "Arquivo" ||
+      meta.source === "API"
+        ? meta.source
+        : undefined;
+    entries.push({ ...parsed.value, fingerprint, sample: sample === true, recordedBy, source });
   }
   const budgets: { category: string; limitCents: number }[] = [];
   if (record.budgets && typeof record.budgets === "object" && !Array.isArray(record.budgets)) {

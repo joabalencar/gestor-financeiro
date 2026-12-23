@@ -15,8 +15,11 @@ import {
   FileJson,
   FileSpreadsheet,
   Landmark,
-  LayoutGrid,
-  List,
+  House,
+  ReceiptText,
+  Moon,
+  Sun,
+  Monitor,
   LogOut,
   Plus,
   RefreshCw,
@@ -26,9 +29,13 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { CashChart } from "./cash-chart";
-import { BankImport } from "./bank-import";
+import { BankImport, type BankTab } from "./bank-import";
 import { HouseholdGate } from "./household-gate";
-import { Dashboard, Logo, monthNames } from "./dashboard";
+import { Logo, monthNames } from "./dashboard";
+import { Overview, type InterBalance } from "./overview";
+import { Spending, WealthChart } from "./overview-charts";
+import { reserveDelta } from "@/lib/reserve";
+import { useAppearance } from "./use-appearance";
 import { PocketForm, EntryDetail, EntryForm, Modal, ReserveForm, type Mutation } from "./finance-forms";
 import { BudgetPanel, MonthlyReport } from "./insight-panel";
 import { emptyFilters, filterEntries, StatementList } from "./statement-list";
@@ -43,9 +50,10 @@ import { buildMonthlyLedger, type FinanceEntry } from "@/lib/finance";
 import type { BookView } from "@/lib/ledger";
 import { currentMonthKey, shiftMonth } from "@/lib/months";
 import { inPeriod, summarize } from "@/lib/reserve";
+import { formatBrl } from "@/lib/money";
 import { exportBackup, exportCsv } from "@/lib/export-book";
 
-const titles = { home: "Visão geral", entries: "Lançamentos", evolution: "Evolução", budget: "Orçamento" };
+const titles = { home: "Visão geral", entries: "Extrato", evolution: "Evolução", budget: "Orçamento" };
 type Page = keyof typeof titles;
 type DialogState =
   | "new"
@@ -59,8 +67,8 @@ type DialogState =
   | "period"
   | "samples"
   | null;
-type Home = { code: string; householdName: string };
-const icons = { home: LayoutGrid, entries: List, evolution: ChartNoAxesCombined, budget: ChartPie };
+type Home = { code: string; householdName: string; members?: string[] };
+const icons = { home: House, entries: ReceiptText, evolution: ChartNoAxesCombined, budget: ChartPie };
 const BOOK_CACHE = "gf-book";
 let cachedSnapshot: BookView | null | undefined;
 
@@ -154,7 +162,13 @@ export function FinanceApp() {
   const [book, setBook] = useState<BookView | null>(null);
   const cachedBook = useSyncExternalStore(subscribeBookCache, readCachedBook, serverBookCache);
   const [home, setHome] = useState<Home | null>(null);
-  const [bankBalance, setBankBalance] = useState<number | null>(null);
+  const [bankBalance, setBankBalance] = useState<InterBalance | null>(null);
+  const { scheme, toggle, automatic } = useAppearance();
+  const [bankTab, setBankTab] = useState<BankTab>("file");
+  const showBank = (tab: "file" | "inter") => {
+    setBankTab(tab);
+    setBank(true);
+  };
   const [login, setLogin] = useState(false);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
@@ -196,7 +210,7 @@ export function FinanceApp() {
         const [res, session, bank] = await Promise.all([
           fetch("/api/book", { signal, cache: "no-store" }),
           fetch("/api/auth", { signal, cache: "no-store" }).catch(() => null),
-          fetch("/api/pluggy", { signal, cache: "no-store" }).catch(() => null),
+          fetch("/api/pluggy?view=balance", { signal, cache: "no-store" }).catch(() => null),
         ]);
         if (signal.aborted) return;
         if (res.status === 401) {
@@ -213,10 +227,21 @@ export function FinanceApp() {
         const feed = bank?.ok ? await bank.json().catch(() => null) : null;
         if (!signal.aborted) {
           setHome(who?.code ? who : null);
-          setBankBalance(typeof feed?.balance === "number" ? feed.balance : null);
+          setBankBalance(
+            who?.code &&
+              feed?.ready &&
+              Number.isSafeInteger(feed.balance) &&
+              typeof feed.last === "string" &&
+              Number.isFinite(Date.parse(feed.last))
+              ? { balance: feed.balance, last: feed.last, active: !!feed.active, warning: !!feed.warning }
+              : null,
+          );
         }
       } catch {
-        if (!signal.aborted) setError("Não foi possível atualizar a planilha.");
+        if (!signal.aborted) {
+          setBankBalance(null);
+          setError("Não foi possível atualizar a planilha.");
+        }
       }
     }
     void open();
@@ -226,8 +251,17 @@ export function FinanceApp() {
     function sync() {
       if (!login && !dialog && !bank && !lock.current) reload();
     }
+    const refreshVisible = () => {
+      if (document.visibilityState === "visible") sync();
+    };
+    const timer = window.setInterval(refreshVisible, 5 * 60 * 1000);
     window.addEventListener("focus", sync);
-    return () => window.removeEventListener("focus", sync);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      window.clearInterval(timer);
+    };
   }, [login, dialog, bank]);
   const mutate: Mutation = async (path, method, body, message, newPeriod) => {
     if (lock.current) return false;
@@ -318,7 +352,10 @@ export function FinanceApp() {
           </div>
         </div>
         <main className="deskbody">
-          <p role="status">{error || "Carregando o painel…"}</p>
+          <div className="opening-brand">
+            <Logo />
+            <p role="status">{error || "Carregando o painel…"}</p>
+          </div>
           {error && (
             <button className="primary" onClick={reload}>
               Tentar de novo
@@ -330,6 +367,10 @@ export function FinanceApp() {
   const g = summarize(shown.entries, shown.reserveMoves, period);
   const budgets = Object.fromEntries(shown.budgets.map((b) => [b.category, b.limitCents]));
   const all = period === "ALL";
+  const months = all ? Math.max(1, ledger.length) : 1;
+  const previous =
+    !all && period > "2000-01" ? summarize(shown.entries, shown.reserveMoves, shiftMonth(period, -1)) : null;
+  const others = home?.members?.filter((n) => n !== shown.viewerName) ?? [];
   const month = monthNames[Number(period.slice(5)) - 1] ?? "";
   const shared = { period, book: shown, busy, close, mutate, hidden };
   const navLink = (key: Page, mobile = false) => {
@@ -400,22 +441,38 @@ export function FinanceApp() {
             {(Object.keys(titles) as Page[]).map((p) => navLink(p))}
           </nav>
           <div className="profile">
-            <button
-              className="eye"
-              aria-pressed={hidden}
-              aria-label={hidden ? "Mostrar valores" : "Ocultar valores"}
-              onClick={() => setHidden(!hidden)}
-            >
-              {hidden ? <EyeOff className="gi" /> : <Eye className="gi" />}
+            <button className="eye theme-toggle" aria-label="Alternar tema claro ou escuro" onClick={toggle}>
+              <Sun className="gi sun-icon" />
+              <Moon className="gi moon-icon" />
             </button>
+            {page !== "home" && (
+              <button
+                className="eye"
+                aria-pressed={hidden}
+                aria-label={hidden ? "Mostrar valores" : "Ocultar valores"}
+                onClick={() => setHidden(!hidden)}
+              >
+                {hidden ? <EyeOff className="gi" /> : <Eye className="gi" />}
+              </button>
+            )}
             <span className="vline" />
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={<button aria-label="Conta, dados e exportação" className="account" />}
               >
-                <span className="avatar">{initials}</span>
+                <span className="faces">
+                  <span className="avatar">{initials}</span>
+                  {!!others.length && (
+                    <span className="avatar avatar-other">
+                      {others.length > 1 ? "+" + others.length : others[0].slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                </span>
                 <span className="family">
                   {home ? "Minha família" : shown.simulated ? "Conta local" : shown.viewerName}
+                  {home && (
+                    <small>{[shown.viewerName, ...others].map((n) => n.split(" ")[0]).join(" e ")}</small>
+                  )}
                 </span>
                 <ChevronDown className="gi gsmall" />
               </DropdownMenuTrigger>
@@ -443,12 +500,40 @@ export function FinanceApp() {
                     Copiar código da família
                   </DropdownMenuItem>
                 )}
+                {home?.members &&
+                  home.members.length > 1 &&
+                  home.members.map((name) => (
+                    <DropdownMenuItem
+                      key={name}
+                      onClick={() => {
+                        navigate("entries");
+                        setFilters({ ...emptyFilters, person: ":" + name });
+                      }}
+                    >
+                      <ReceiptText />
+                      Extrato de {name}
+                    </DropdownMenuItem>
+                  ))}
+                <DropdownMenuItem onClick={toggle}>
+                  <Moon />
+                  Alternar tema
+                </DropdownMenuItem>
+                {scheme !== "system" && (
+                  <DropdownMenuItem onClick={automatic}>
+                    <Monitor />
+                    Usar tema do aparelho
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onClick={() => setDialog("reserve")}>
+                  <Plus />
+                  Movimentar reserva
+                </DropdownMenuItem>
                 <DropdownMenuItem onClick={reload}>
                   <RefreshCw />
                   Atualizar dados
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => setBank(true)}>
+                <DropdownMenuItem onClick={() => showBank("file")}>
                   <Landmark />
                   Importar extrato do banco
                 </DropdownMenuItem>
@@ -565,13 +650,20 @@ export function FinanceApp() {
           </div>
         )}
         {page === "home" && (
-          <Dashboard
+          <Overview
             period={period}
             entries={entries}
             moves={moves}
             summary={g}
             hidden={hidden}
-            bankBalance={bankBalance}
+            bank={bankBalance}
+            key={period}
+            months={months}
+            budgets={budgets}
+            previous={previous}
+            openInter={() => showBank("inter")}
+            toggleHidden={() => setHidden(!hidden)}
+            showBudget={() => navigate("budget")}
             openEntry={showEntry}
             openPocket={() => setDialog("pocket")}
             openMove={() => setDialog("reserve")}
@@ -582,6 +674,7 @@ export function FinanceApp() {
         {page === "entries" && (
           <StatementList
             key={period}
+            members={home?.members}
             period={period}
             entries={entries}
             filtered={filtered}
@@ -602,6 +695,30 @@ export function FinanceApp() {
         )}
         {page === "evolution" && (
           <>
+            {!all && (
+              <section className="gf-overview in-report">
+                <div className="block">
+                  <h2>Resumo da planilha</h2>
+                  <WealthChart
+                    entries={entries}
+                    hidden={hidden}
+                    period={period}
+                    opening={g.opening + g.reserve - moves.reduce((sum, m) => sum + reserveDelta(m), 0)}
+                  />
+                  {!hidden && previous && (
+                    <div className="compare">
+                      <span>
+                        Saídas líquidas · {month}
+                        <b>{formatBrl(g.paid)}</b>
+                      </span>
+                      <span>
+                        Mês anterior completo<b>{formatBrl(previous.paid)}</b>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
             {!all && (
               <CashChart
                 opening={g.opening}
@@ -630,16 +747,30 @@ export function FinanceApp() {
           </>
         )}
         {page === "budget" && (
-          <BudgetPanel
-            entries={entries}
-            months={all ? Math.max(1, ledger.length) : 1}
-            budgets={budgets}
-            hidden={hidden}
-            busy={busy}
-            save={(category, limitCents) =>
-              mutate("/api/budgets", "PUT", { category, limitCents, month: "mensal" }, "Limite atualizado.")
-            }
-          />
+          <>
+            <div className="gf-overview budget-glance">
+              <Spending
+                entries={entries}
+                hidden={hidden}
+                months={months}
+                budgets={budgets}
+                showBudget={() =>
+                  document.getElementById("budget-control")?.scrollIntoView({ block: "start" })
+                }
+              />
+            </div>
+            <div id="budget-control" />
+            <BudgetPanel
+              entries={entries}
+              months={months}
+              budgets={budgets}
+              hidden={hidden}
+              busy={busy}
+              save={(category, limitCents) =>
+                mutate("/api/budgets", "PUT", { category, limitCents, month: "mensal" }, "Limite atualizado.")
+              }
+            />
+          </>
         )}
       </main>
       <nav className="bottom" aria-label="Navegação no celular">
@@ -652,6 +783,9 @@ export function FinanceApp() {
         {navLink("budget", true)}
       </nav>
       <BankImport
+        tab={bankTab}
+        setTab={setBankTab}
+        hidden={hidden}
         moves={shown.reserveMoves}
         entries={shown.entries}
         open={bank}

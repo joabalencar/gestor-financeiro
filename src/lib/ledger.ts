@@ -226,6 +226,8 @@ function normalizeEntry(entry: EntryRow): EntryRow {
     status: entry.status === "pendente" ? "pendente" : "pago",
     sample: Boolean(entry.sample),
     fingerprint: entry.fingerprint ?? undefined,
+    recordedBy: entry.recordedBy || undefined,
+    source: entry.source || undefined,
     occurredOn: String(entry.occurredOn).slice(0, 10),
   };
 }
@@ -270,8 +272,8 @@ export async function createEntry(
     }
     for (const [index, { id, occurredOn, description }] of batch.entries()) {
       await sql(
-        `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample)
-         values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, false)`,
+        `insert into entries (id, owner, stage, kind, description, category, amount_cents, occurred_on, status, sample, recorded_by, entry_source)
+         values ($1, $2, $3, $4, $5, $6, $7, $8::date, $9, false, $10, 'Manual')`,
         [
           id,
           scope.owner,
@@ -282,6 +284,7 @@ export async function createEntry(
           input.amountCents,
           occurredOn,
           index === 0 ? input.status : "pendente",
+          scope.name || null,
         ],
       );
     }
@@ -418,7 +421,8 @@ export async function loadBook(scope: Scope): Promise<BookView> {
   if (seedLocally()) await ensureSamples(scope);
   const [entries, budgets, settingsRows, sampleRows, reserveMoves] = await Promise.all([
     sql<EntryRow>(
-      `select id, kind, description, category, status, amount_cents as "amountCents", occurred_on::text as "occurredOn", sample, k.fingerprint
+      `select id, kind, description, category, status, amount_cents as "amountCents", occurred_on::text as "occurredOn", sample, k.fingerprint,
+          e.recorded_by as "recordedBy", e.entry_source as source
        from entries e left join bank_keys k on k.owner=e.owner and k.stage=e.stage and k.entry_id=e.id
        where e.owner = $1 and e.stage = $2
        order by occurred_on desc, created_at desc, e.id`,
@@ -435,10 +439,10 @@ export async function loadBook(scope: Scope): Promise<BookView> {
       `select enabled, mode, scope from accumulate_settings where owner = $1 and stage = $2`,
       [scope.owner, scope.stage],
     ),
-    sql<{ n: number }>(
-      `select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`,
-      [scope.owner, scope.stage],
-    ),
+    sql<{ n: number }>(`select count(*)::int as n from entries where owner = $1 and stage = $2 and sample`, [
+      scope.owner,
+      scope.stage,
+    ]),
     readMoves(scope),
   ]);
   const saved = settingsRows[0];
@@ -522,7 +526,7 @@ export async function restoreExamples(scope: Scope): Promise<void> {
 
 export async function replaceBook(
   scope: Scope,
-  entries: (EntryInput & { fingerprint?: string; sample?: boolean })[],
+  entries: (EntryInput & Partial<Pick<FinanceEntry, "fingerprint" | "sample" | "recordedBy" | "source">>)[],
   budgets: { category: string; limitCents: number }[],
   settings: AccumulateSettings,
   moves: Move[],
@@ -536,9 +540,9 @@ export async function replaceBook(
       const batch = entries.slice(offset, offset + 500).map((row) => ({ ...row, id: crypto.randomUUID() }));
       const params = [scope.owner, scope.stage, JSON.stringify(batch)];
       await sql(
-        `insert into entries(id,owner,stage,kind,description,category,amount_cents,occurred_on,status,sample)
-         select x.id,$1,$2,x.kind,x.description,x.category,x."amountCents",x."occurredOn",x.status,coalesce(x.sample,false)
-         from jsonb_to_recordset($3::jsonb) as x(id text,kind text,description text,category text,"amountCents" bigint,"occurredOn" date,status text,sample boolean)`,
+        `insert into entries(id,owner,stage,kind,description,category,amount_cents,occurred_on,status,sample,recorded_by,entry_source)
+         select x.id,$1,$2,x.kind,x.description,x.category,x."amountCents",x."occurredOn",x.status,coalesce(x.sample,false),x."recordedBy",x.source
+         from jsonb_to_recordset($3::jsonb) as x(id text,kind text,description text,category text,"amountCents" bigint,"occurredOn" date,status text,sample boolean,"recordedBy" text,source text)`,
         params,
       );
       await sql(

@@ -45,7 +45,7 @@ const names = {
   ignored: "Ignorado",
   review: "Conferir antes de lançar",
 };
-export function InterPanel({ reload }: { reload: () => void }) {
+export function InterPanel({ reload, hidden = false }: { reload: () => void; hidden?: boolean }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -88,6 +88,7 @@ export function InterPanel({ reload }: { reload: () => void }) {
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Verifique a conexão.");
+      reload();
       await request()
         .then(setInfo)
         .catch(() => {});
@@ -126,11 +127,16 @@ export function InterPanel({ reload }: { reload: () => void }) {
         {info?.last && (
           <>
             <div className="mt-2 text-2xl font-semibold text-slate-900">
-              {typeof info.balance === "number" ? formatBrl(info.balance) : "Saldo indisponível"}
+              {typeof info.balance === "number"
+                ? hidden
+                  ? "R$ ••••"
+                  : formatBrl(info.balance)
+                : "Saldo indisponível"}
             </div>
-            <p className="text-xs">Saldo atual da conta corrente no Inter, sem o Porquinho</p>
+            <p className="text-xs">Saldo do Inter na última consulta, sem o Porquinho</p>
             <p className="mt-1 text-xs">
-              Última consulta em {new Date(info.last).toLocaleString("pt-BR")} · desde{" "}
+              Última consulta em{" "}
+              {new Date(info.last).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · desde{" "}
               {info.since?.split("-").reverse().join("/")}
             </p>
           </>
@@ -174,7 +180,7 @@ export function InterPanel({ reload }: { reload: () => void }) {
             <ShieldCheck className="size-4 shrink-0" />
             {info.share
               ? "Novas movimentações confirmadas vão para a planilha da família."
-              : "Extrato privado do titular. O saldo bancário é exibido aqui e não substitui o saldo calculado da planilha."}
+              : "Só o titular vê o saldo bancário aqui e no Início. A planilha continua com o saldo calculado pelos lançamentos."}
           </p>
           {info.active ? (
             <div className="flex flex-wrap gap-2">
@@ -240,7 +246,7 @@ export function InterPanel({ reload }: { reload: () => void }) {
                   <div className="flex justify-between gap-3">
                     <span className="min-w-0 break-words font-medium">{r.description}</span>
                     <strong className="whitespace-nowrap">
-                      {formatBrl(r.kind === "income" ? r.amountCents : -r.amountCents)}
+                      {hidden ? "R$ ••••" : formatBrl(r.kind === "income" ? r.amountCents : -r.amountCents)}
                     </strong>
                   </div>
                   <span>

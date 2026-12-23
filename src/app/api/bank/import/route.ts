@@ -51,7 +51,11 @@ export async function POST(request: Request) {
     rows.push(row);
   }
   try {
-    const result = await importMovements({ owner: viewer.sub, stage: viewer.stage }, rows, pdf);
+    const result = await importMovements(
+      { owner: viewer.sub, stage: viewer.stage, name: viewer.name, source: "Arquivo" },
+      rows,
+      pdf,
+    );
     return json(result, result.error ? 409 : 200);
   } catch {
     return json({ error: "Não foi possível lançar o extrato." }, 500);

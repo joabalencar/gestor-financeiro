@@ -460,6 +460,12 @@ export function BudgetPanel({
               <span>
                 Pendente <b>{money(pending)}</b>
               </span>
+              {target > 0 && (
+                <span>
+                  {actual + pending > target ? "Excedido" : "Restam"}{" "}
+                  <b>{money(Math.abs(target - actual - pending))}</b>
+                </span>
+              )}
               <span>
                 Comprometido{" "}
                 <b>{hidden ? "••" : target ? Math.round(((actual + pending) * 100) / target) + "%" : "—"}</b>
@@ -544,7 +550,7 @@ export function BudgetPanel({
                 </div>
                 {!hidden && limit > 0 && (
                   <div className={"cap-status " + (pct > 100 ? "negative" : pct >= 80 ? "due" : "")}>
-                    {pct > 100 ? "Excedido em " : "Disponível "}
+                    {pct > 100 ? "Excedido em " : pct >= 80 ? "Atenção · Restam " : "Disponível "}
                     {money(Math.abs(limit - used))} · {Math.round(pct)}%
                   </div>
                 )}

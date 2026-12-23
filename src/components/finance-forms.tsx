@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Pencil, Trash2, Check, ArrowDownLeft, ArrowUpRight } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogDescription } from "./ui/dialog";
-import { amount, dateBr } from "./dashboard";
+import { amount, dateBr, origin } from "./dashboard";
 import {
   PIG,
   label as movementLabel,
@@ -270,7 +270,14 @@ export function EntryDetail({
       busy={busy}
       close={close}
       title={removing ? "Excluir lançamento?" : e.description}
-      description={(removing ? e.description + " · " : "") + dateBr(e.occurredOn) + " · " + e.category}
+      description={
+        (removing ? e.description + " · " : "") +
+        dateBr(e.occurredOn) +
+        " · " +
+        e.category +
+        " · " +
+        origin(e)
+      }
     >
       <div className="gf-fields">
         <div className="gf-impact">

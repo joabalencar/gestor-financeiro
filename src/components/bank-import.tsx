@@ -16,21 +16,27 @@ import type { ParsedMovement } from "@/lib/statement";
 import { reconcile } from "@/lib/reconcile";
 import { PIG, REFUND, label, signed } from "@/lib/pocket";
 type PreviewRow = ReturnType<typeof reconcile>[number];
+export type BankTab = "file" | "api" | "inter";
 export function BankImport({
   moves,
+  tab,
+  setTab,
+  hidden = false,
   entries,
   open,
   onOpenChange,
   onImported,
 }: {
   moves: Move[];
+  tab: BankTab;
+  setTab: (next: BankTab) => void;
+  hidden?: boolean;
   entries: FinanceEntry[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onImported: () => void;
 }) {
   const [check, setCheck] = useState<(Opening & { closing: number }) | null>(null);
-  const [tab, setTab] = useState<"file" | "api" | "inter">("file");
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -244,7 +250,7 @@ export function BankImport({
         </div>
         {tab === "inter" ? (
           open ? (
-            <InterPanel reload={onImported} />
+            <InterPanel reload={onImported} hidden={hidden} />
           ) : null
         ) : tab === "file" ? (
           <div className="flex flex-col gap-3">

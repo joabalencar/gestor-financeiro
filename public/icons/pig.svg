@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 76 66"  >
+<defs>
+<linearGradient id="pig11" x1=".25" y1=".05" x2=".8" y2="1">
+<stop stop-color="#dac6ff"/>
+<stop offset="1" stop-color="#7941e0"/>
+</linearGradient>
+<linearGradient id="pig12" x1=".25" y1=".05" x2=".8" y2="1">
+<stop stop-color="#f8dfff"/>
+<stop offset="1" stop-color="#b08aff"/>
+</linearGradient>
+<linearGradient id="pig13" x1=".25" y1=".05" x2=".8" y2="1">
+<stop stop-color="#ffde78"/>
+<stop offset="1" stop-color="#fa9119"/>
+</linearGradient>
+</defs>
+<ellipse cx="39" cy="59" rx="23" ry="3" fill="#8c44db" opacity=".14"/>
+<path d="M15 36c-8 3-10-4-7-6 5-3 6 6 0 6" fill="none" stroke="#a27af0" stroke-width="3" stroke-linecap="round"/>
+<path d="M16 25q10-11 30-6l10-5q4-2 3 3l-1 8q4 3 5 7l5 1q4 0 3 4l-1 7-7 1-8 8-2 6h-8l-1-5H28l-2 5h-8l-1-10q-11-10-1-24Z" fill="url(#pig11)"/>
+<path d="M24 23q8-6 22-2l9-5-3 10q5 3 7 9l6 1v6l-5 1q-10 14-32 7-11-5-10-15 1-8 6-12Z" fill="url(#pig12)" opacity=".75"/>
+<path d="M26 27q8-4 15-1" stroke="#6533b4" stroke-width="3.2" stroke-linecap="round" fill="none"/>
+<circle cx="52" cy="33" r="2.4" fill="#47168a"/>
+<rect x="63" y="32" width="7.5" height="12" rx="3.5" fill="#d5b1ff"/>
+<circle cx="33" cy="12" r="10" fill="#e28a17"/>
+<circle cx="31" cy="11" r="9.5" fill="url(#pig13)"/>
+<circle cx="31" cy="11" r="6.5" fill="none" stroke="#fff2b4" stroke-width="1.4"/>
+<path d="M31 8v6" stroke="#fff0a7" stroke-width="2.5" stroke-linecap="round"/>
+</svg>
