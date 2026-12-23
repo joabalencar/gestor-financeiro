@@ -1749,6 +1749,9 @@
   grid-column: 1/-1;
   color: var(--amber);
 }
+.gf-app .wallets small.banknote {
+  color: var(--sub);
+}
 .gf-app .internal-row .itemvalue,
 .gf-app .internal-row .pill {
   color: var(--brand);

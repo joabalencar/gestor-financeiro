@@ -154,6 +154,7 @@ export function FinanceApp() {
   const [book, setBook] = useState<BookView | null>(null);
   const cachedBook = useSyncExternalStore(subscribeBookCache, readCachedBook, serverBookCache);
   const [home, setHome] = useState<Home | null>(null);
+  const [bankBalance, setBankBalance] = useState<number | null>(null);
   const [login, setLogin] = useState(false);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
@@ -179,6 +180,7 @@ export function FinanceApp() {
     setLogin(true);
     setBook(null);
     setHome(null);
+    setBankBalance(null);
     close();
     setFilters(emptyFilters);
     setPage("home");
@@ -191,9 +193,10 @@ export function FinanceApp() {
     const signal = controller.signal;
     async function open() {
       try {
-        const [res, session] = await Promise.all([
+        const [res, session, bank] = await Promise.all([
           fetch("/api/book", { signal, cache: "no-store" }),
           fetch("/api/auth", { signal, cache: "no-store" }).catch(() => null),
+          fetch("/api/pluggy", { signal, cache: "no-store" }).catch(() => null),
         ]);
         if (signal.aborted) return;
         if (res.status === 401) {
@@ -207,7 +210,11 @@ export function FinanceApp() {
         writeCachedBook(data);
         setError("");
         const who = session?.ok ? await session.json().catch(() => null) : null;
-        if (!signal.aborted) setHome(who?.code ? who : null);
+        const feed = bank?.ok ? await bank.json().catch(() => null) : null;
+        if (!signal.aborted) {
+          setHome(who?.code ? who : null);
+          setBankBalance(typeof feed?.balance === "number" ? feed.balance : null);
+        }
       } catch {
         if (!signal.aborted) setError("Não foi possível atualizar a planilha.");
       }
@@ -564,6 +571,7 @@ export function FinanceApp() {
             moves={moves}
             summary={g}
             hidden={hidden}
+            bankBalance={bankBalance}
             openEntry={showEntry}
             openPocket={() => setDialog("pocket")}
             openMove={() => setDialog("reserve")}

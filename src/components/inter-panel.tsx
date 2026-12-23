@@ -125,8 +125,10 @@ export function InterPanel({ reload }: { reload: () => void }) {
         </div>
         {info?.last && (
           <>
-            <div className="mt-2 text-2xl font-semibold text-slate-900">{formatBrl(info.balance ?? 0)}</div>
-            <p className="text-xs">Saldo informado pela Pluggy, sem o Porquinho</p>
+            <div className="mt-2 text-2xl font-semibold text-slate-900">
+              {typeof info.balance === "number" ? formatBrl(info.balance) : "Saldo indisponível"}
+            </div>
+            <p className="text-xs">Saldo atual da conta corrente no Inter, sem o Porquinho</p>
             <p className="mt-1 text-xs">
               Última consulta em {new Date(info.last).toLocaleString("pt-BR")} · desde{" "}
               {info.since?.split("-").reverse().join("/")}

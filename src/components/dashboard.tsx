@@ -214,6 +214,7 @@ type Props = {
   moves: SavedMove[];
   summary: Summary;
   hidden: boolean;
+  bankBalance?: number | null;
   openPocket: () => void;
   openMove: () => void;
   openEntry: (e: FinanceEntry) => void;
@@ -226,6 +227,7 @@ export function Dashboard({
   moves,
   summary: g,
   hidden,
+  bankBalance,
   openPocket,
   openMove,
   openEntry,
@@ -293,6 +295,11 @@ export function Dashboard({
         <div>
           Conta corrente<strong>{money(g.account)}</strong>
         </div>
+        {typeof bankBalance === "number" && (
+          <div>
+            Saldo no Inter<strong>{money(bankBalance)}</strong>
+          </div>
+        )}
         <div>
           Meu Porquinho<strong>{money(g.pig)}</strong>
         </div>
@@ -302,6 +309,12 @@ export function Dashboard({
         <button onClick={openPocket}>
           Conferir saldos <ArrowUpRight size={15} />
         </button>
+        {typeof bankBalance === "number" && (
+          <small className="banknote">
+            Saldo no Inter é o valor atual da conta corrente no banco, sem o Porquinho. Conta corrente é o
+            saldo calculado pela planilha.
+          </small>
+        )}
         {g.pig < 0 && (
           <small>O Porquinho está negativo. Confira o saldo inicial e as aplicações do período.</small>
         )}
