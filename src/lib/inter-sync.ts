@@ -27,14 +27,29 @@ export async function target(member: string): Promise<Scope> {
   if (!match) throw new SyncError("Confira o perfil do titular na Vercel.");
   return { owner: "home:" + match.household_id, stage: "production", name: "", simulated: false };
 }
-async function feed(c: Config) {
-  const [f] = await sql<Feed>(
-    `select active,share,source,since_date::text as since,last_sync as last,revision,balance,account_hash as account,warning from inter_feed where member_id=$1`,
-    [c.member],
-  );
-  if (f && f.source !== c.source)
-    throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
+const feedQuery =
+  "select active,share,source,since_date::text as since,last_sync as last,revision,balance,account_hash as account,warning from inter_feed where member_id=$1";
+async function readFeed(member: string) {
+  const [f] = await sql<Feed>(feedQuery, [member]);
   return f;
+}
+async function feed(c: Config) {
+  let f = await readFeed(c.member);
+  if (!f || f.source === c.source) return f;
+  if (f.last || f.account)
+    throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
+  const [rebound] = await sql<Feed>(
+    `update inter_feed
+     set source=$2,warning=null,revision=revision+1
+     where member_id=$1 and source=$3 and last_sync is null and account_hash is null
+       and not exists (select 1 from inter_transactions where member_id=$1)
+     returning active,share,source,since_date::text as since,last_sync as last,revision,balance,account_hash as account,warning`,
+    [c.member, c.source, f.source],
+  );
+  if (rebound) return rebound;
+  f = await readFeed(c.member);
+  if (f?.source === c.source) return f;
+  throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
 }
 export async function status(c: Config) {
   const f = await feed(c);
