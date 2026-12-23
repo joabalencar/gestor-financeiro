@@ -4,8 +4,10 @@ import { importMovements } from "./bank";
 import { loadBook } from "./ledger";
 import { reconcile } from "./reconcile";
 import { type BankMovement, type Config, downloadInter, SyncError } from "./pluggy";
-import { PIG } from "./pocket";
+import { ACCOUNT, flow, PIG, pocketDelta } from "./pocket";
 import { categoriesFor } from "./categories";
+
+const PLUGGY_OPENING = "Saldo inicial da conta • Inter (Pluggy)";
 
 type Feed = {
   active: boolean;
@@ -128,9 +130,20 @@ export async function sync(c: Config, send: typeof fetch = fetch) {
   if (!f?.active) return { inactive: true };
   const scope = await target(c.member);
   const today = todayIso();
-  const from = f.last
-    ? [f.since, todayIso(new Date(new Date(f.last).getTime() - 14 * 86400000))].sort()[1]
-    : f.since;
+  const [opening] = f.share
+    ? await sql<{ present: boolean; withheld: boolean }>(
+        `select
+           exists(select 1 from entries where owner=$1 and stage=$2 and category=$3) as present,
+           exists(select 1 from inter_transactions where member_id=$4 and state<>'published') as withheld`,
+        [scope.owner, scope.stage, ACCOUNT, c.member],
+      )
+    : [{ present: true, withheld: false }];
+  const needsOpening = f.share && !opening.present && !opening.withheld;
+  const from = needsOpening
+    ? f.since
+    : f.last
+      ? [f.since, todayIso(new Date(new Date(f.last).getTime() - 14 * 86400000))].sort()[1]
+      : f.since;
   try {
     const bank = await downloadInter(c, from, today, send);
     if (f.account && f.account !== bank.account)
@@ -185,7 +198,14 @@ export async function sync(c: Config, send: typeof fetch = fetch) {
           (prior.amountCents !== r.amountCents || prior.occurredOn !== r.occurredOn || prior.kind !== r.kind)
         );
       });
-      const result = batch.length ? await importMovements(scope, batch) : { imported: 0, error: undefined };
+      const bankDelta = bank.rows.reduce((total, row) => total + flow(row) - pocketDelta(row), 0);
+      const automaticOpening = needsOpening
+        ? { start: f.since, end: today, opening: bank.balance - bankDelta }
+        : undefined;
+      const result =
+        batch.length || automaticOpening
+          ? await importMovements(scope, batch, automaticOpening, PLUGGY_OPENING)
+          : { imported: 0, error: undefined, adjusted: false };
       if (result.error) throw new SyncError(result.error);
       if (save.length)
         await sql(
@@ -204,7 +224,7 @@ export async function sync(c: Config, send: typeof fetch = fetch) {
             : null,
         ],
       );
-      return { imported: result.imported, received: save.length };
+      return { imported: result.imported, received: save.length, adjusted: result.adjusted };
     });
   } catch (err) {
     const message =

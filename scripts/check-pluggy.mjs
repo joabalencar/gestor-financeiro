@@ -70,6 +70,29 @@ assert.equal((await status(c)).list.length, 2);
 assert.equal((await loadBook(scope)).entries.length, 0);
 const other = { ...c, member: (await newSession()).memberId };
 assert.equal((await status(other)).list, undefined);
+
+const openingMember = (await newSession()).memberId;
+const openingConfig = { ...c, member: openingMember };
+const openingScope = await target(openingMember);
+const openingMock = async (uri, init) => {
+  const url = new URL(uri);
+  if (url.pathname === "/accounts")
+    return Response.json({
+      results: [
+        { id: "a", currencyCode: "BRL", balance: 900, subtype: "CHECKING_ACCOUNT", type: "BANK" },
+      ],
+    });
+  return mock(uri, init);
+};
+await configure(openingConfig, day, true, true);
+assert.equal((await sync(openingConfig, openingMock)).adjusted, true);
+const opened = await loadBook(openingScope);
+assert.equal(summarize(opened.entries, [], "ALL").account, 90000);
+assert.equal(summarize(opened.entries, [], "ALL").income, 120000);
+assert.equal(opened.entries.filter((e) => e.description.includes("Inter (Pluggy)")).length, 1);
+assert.equal((await sync(openingConfig, openingMock)).adjusted, false);
+assert.equal((await loadBook(openingScope)).entries.filter((e) => e.description.includes("Inter (Pluggy)")).length, 1);
+
 await configure(c, day, true, true);
 await importMovements(scope, [
   movementFromParts({ occurredOn: day, signedCents: -1500, description: "Item do extrato" }),

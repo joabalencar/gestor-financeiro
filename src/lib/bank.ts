@@ -31,6 +31,7 @@ export async function importMovements(
   scope: Scope,
   rows: ParsedMovement[],
   pdf?: Opening,
+  openingName = AUTO_NAME,
 ): Promise<{ imported: number; skipped: number; error?: string; adjusted?: boolean }> {
   return withBookLock(scope, async () => {
     let skipped = 0;
@@ -106,14 +107,14 @@ export async function importMovements(
             scope.owner,
             scope.stage,
             pdf.opening < 0 ? "expense" : "income",
-            AUTO_NAME,
+            openingName,
             ACCOUNT,
             Math.abs(pdf.opening),
             pdf.start,
           ],
         );
         const key = createHash("sha256")
-          .update("inter-opening:" + pdf.start + ":" + pdf.opening)
+          .update("inter-opening:" + openingName + ":" + pdf.start + ":" + pdf.opening)
           .digest("hex");
         await sql("insert into bank_keys(owner,stage,fingerprint,entry_id) values($1,$2,$3,$4)", [
           scope.owner,
