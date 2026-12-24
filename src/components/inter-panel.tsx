@@ -80,7 +80,7 @@ export function InterPanel({ reload, hidden = false }: { reload: () => void; hid
       setInfo(next);
       setShare(false);
       reload();
-      if (action === "sync" || action === "start") toast(interNotice(next) || interMessage(next));
+      if (action === "sync" || action === "start") toast(interMessage(next));
       else
         toast.success(
           action === "pause"

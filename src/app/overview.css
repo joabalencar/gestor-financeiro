@@ -318,6 +318,31 @@ html.dark {
 .gf-app .gf-overview .inter-refresh:hover { background: #ffffff2b }
 .gf-app .gf-overview .inter-refresh .i { width: 14px; height: 14px }
 .gf-app .gf-overview .inter-refresh:disabled { opacity: .82 }
+.gf-app .gf-overview .passport-help {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid #ffffff36;
+  padding-top: 10px;
+  color: #eef5ff;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.gf-app .gf-overview .passport-help span { flex: 1 1 150px }
+.gf-app .gf-overview .passport-help a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 0 10px;
+  border-radius: 12px;
+  color: #113575;
+  font-weight: 650;
+  background: white;
+}
+.gf-app .gf-overview .passport-help .i { width: 14px; height: 14px }
 .gf-app .gf-overview .minor {
   flex-direction: column;
   align-items: stretch;

@@ -25,7 +25,7 @@ type Feed = {
   bank_amount: string | null;
   live_attempt: Date | null;
   live_count: number;
-  live_result: LiveResult["state"] | "unsupported" | null;
+  live_result: LiveResult["state"] | "unsupported" | "invalid" | null;
 };
 type Saved = { payload: BankMovement; state: "private" | "published" | "ignored" | "review" };
 type Scope = { owner: string; stage: string; name: string; simulated: boolean; source: "Inter" };
@@ -157,21 +157,32 @@ export async function decide(c: Config, key: string, category: string, include: 
     );
   });
 }
-type Trigger = "manual" | "auto" | "daily";
+type Trigger = "manual" | "auto" | "daily" | "passport";
 const minute = 60_000;
 
 function liveBudget(f: Feed, trigger: Trigger) {
+  if (trigger === "passport") return 0;
   const previous = f.live_attempt;
   if (!previous) return 1;
   const count = todayIso(previous) === todayIso() ? f.live_count : 0;
   if (count >= 6) return 0;
   const elapsed = Date.now() - +previous;
-  // Older deployments grouped five unrelated responses under "unsupported".
-  // Permit one diagnostic retry. New responses never produce this legacy value.
-  if (f.live_result === "unsupported") return elapsed >= 15 * minute ? count + 1 : 0;
+  // Allow one check after upgrading the legacy generic error parser.
+  if (f.live_result === "unsupported" || f.live_result === "invalid")
+    return elapsed >= 15 * minute ? count + 1 : 0;
   if (
     f.live_result &&
-    ["consent", "permission", "missing", "invalid", "connector", "plan", "denied"].includes(f.live_result) &&
+    [
+      "consent",
+      "permission",
+      "missing",
+      "parameters",
+      "badRequest",
+      "bankRejected",
+      "connector",
+      "plan",
+      "denied",
+    ].includes(f.live_result) &&
     (trigger !== "manual" || elapsed < 24 * 60 * minute)
   )
     return 0;
@@ -185,7 +196,7 @@ async function refreshBalance(c: Config, f: Feed, count: number, readLive: () =>
   // database lock during network I/O. Ignore any result after a pause or rebind.
   const [ticket] = await sql<{ attempt: Date }>(
     `update inter_feed set live_attempt=date_trunc('milliseconds',now()),live_count=$4,
-       live_result=case when live_result='unsupported' then 'unavailable' else live_result end
+       live_result=case when live_result in ('unsupported','invalid') then 'unavailable' else live_result end
        where member_id=$1 and source=$2 and active and revision=$3
        and live_attempt is not distinct from $5::timestamptz returning live_attempt as attempt`,
     [c.member, c.source, f.revision + 1, count, f.live_attempt],
@@ -241,7 +252,14 @@ export async function sync(c: Config, send: typeof fetch = fetch, trigger: Trigg
       ? [f.since, todayIso(new Date(new Date(f.last).getTime() - 14 * 86400000))].sort()[1]
       : f.since;
   try {
-    const checkOnly = trigger === "auto" && !budget && !f.warning && f.last && Date.now() - +f.last < 3600000;
+    const checkOnly =
+      trigger === "auto" &&
+      (!budget || f.live_result === "indirect") &&
+      f.live_result !== "invalid" &&
+      f.live_result !== "unsupported" &&
+      !f.warning &&
+      f.last &&
+      Date.now() - +f.last < 3600000;
     const bank = await downloadInter(c, from, today, send, checkOnly ? f.passport_at : null);
     if (!bank) return { skipped: true };
     if (f.account && f.account !== bank.account)
@@ -323,7 +341,8 @@ export async function sync(c: Config, send: typeof fetch = fetch, trigger: Trigg
       await sql(
         `update inter_feed set account_hash=$2,balance=$3,last_sync=now(),revision=revision+1,warning=$4,
          passport_at=$5,bank_at=case when $6 then null else bank_at end,
-         bank_amount=case when $6 then null else bank_amount end
+         bank_amount=case when $6 then null else bank_amount end,
+         live_result=case when $7 then 'indirect' when live_result='indirect' then null else live_result end
          where member_id=$1`,
         [
           c.member,
@@ -334,16 +353,24 @@ export async function sync(c: Config, send: typeof fetch = fetch, trigger: Trigg
             : null,
           bank.passportAt,
           newerSnapshot,
+          !bank.readLive,
         ],
       );
       return {
         imported: result.imported,
         received: save.length,
         adjusted: result.adjusted,
-        limitedByApp: !budget && f.live_result === "ok",
+        limitedByApp: trigger === "manual" && !!bank.readLive && !budget && f.live_result === "ok",
+        passportOnly: !bank.readLive || !budget,
+        passportChanged:
+          fresh.length > 0 ||
+          Number(f.balance) !== bank.balance ||
+          (bank.passportAt?.getTime() ?? 0) > (f.passport_at?.getTime() ?? 0),
       };
     });
-    if (budget && !saved.inactive) {
+    if (!saved.inactive && !bank.readLive && f.live_result !== "indirect")
+      console.info("[Inter] Consulta de saldo: indirect");
+    if (budget && !saved.inactive && bank.readLive) {
       // The statement has already committed. A missing optional balance must
       // not erase it, replay entries, or report that the import failed.
       await refreshBalance(c, f, budget, bank.readLive).catch(() => {

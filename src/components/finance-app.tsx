@@ -33,7 +33,7 @@ import { BankImport, type BankTab } from "./bank-import";
 import { HouseholdGate } from "./household-gate";
 import { Logo, monthNames } from "./dashboard";
 import { Overview, type InterBalance } from "./overview";
-import { interMessage, interNotice } from "./inter-time";
+import { interMessage, returnedFromPassport } from "./inter-time";
 import { Spending, WealthChart } from "./overview-charts";
 import { reserveDelta } from "@/lib/reserve";
 import { useAppearance } from "./use-appearance";
@@ -189,7 +189,8 @@ export function FinanceApp() {
   const lastAuto = useRef(0);
   const [refreshingInter, setRefreshingInter] = useState(false);
   const refreshInter = useCallback(
-    async (auto = false) => {
+    async (action: "auto" | "refresh" | "passport" = "refresh") => {
+      const auto = action === "auto";
       if (bankRequest.current || lock.current) return;
       if (auto) {
         if (document.visibilityState !== "visible" || Date.now() - lastAuto.current < 60_000) return;
@@ -202,13 +203,13 @@ export function FinanceApp() {
         const res = await fetch("/api/pluggy", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: auto ? "auto" : "refresh" }),
+          body: JSON.stringify({ action }),
           signal: controller.signal,
         });
         const next = await res.json();
         if (!res.ok) throw Error(next.error || "Não foi possível consultar o Inter.");
         if (!auto && !controller.signal.aborted) {
-          toast(next.inactive ? "Consulte a conexão do Inter." : interNotice(next) || interMessage(next));
+          toast(next.inactive ? "Consulte a conexão do Inter." : interMessage(next));
         }
         if (!controller.signal.aborted && !next.skipped) reload();
       } catch (err) {
@@ -287,7 +288,10 @@ export function FinanceApp() {
                 }
               : null,
           );
-          if (who?.code && feed?.ready && feed.active && feed.checkDue) void refreshInter(true);
+          if (who?.code && feed?.ready && feed.active && !lock.current && !bankRequest.current) {
+            if (returnedFromPassport()) void refreshInter("passport");
+            else if (feed.checkDue) void refreshInter("auto");
+          }
         }
       } catch {
         if (!signal.aborted) {

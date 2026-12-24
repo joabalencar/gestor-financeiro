@@ -117,6 +117,7 @@ assert.ok((await sync(c, mock)).inactive);
 const live = { ...c, member: (await newSession()).memberId };
 const liveScope = await target(live.member);
 let liveCalls = 0;
+let connector = { isOpenFinance: true };
 let traffic = 0;
 let stamp = new Date(Date.now() - 3_600_000);
 const direct = { balance: 0, currencyCode: "BRL", updateDateTime: new Date().toISOString() };
@@ -125,11 +126,17 @@ const realTimeMock = async (url, init) => {
   traffic++;
   const path = new URL(url).pathname;
   if (path === "/items/test")
-    return Response.json({ status: "UPDATED", lastUpdatedAt: stamp.toISOString(), id: live.itemId });
+    return Response.json({
+      status: "UPDATED",
+      lastUpdatedAt: stamp.toISOString(),
+      id: live.itemId,
+      connector,
+    });
   if (path === "/accounts/a/balance") {
     liveCalls++;
     assert.equal(url, "https://api.pluggy.ai/accounts/a/balance");
     assert.equal(init.headers["X-API-KEY"], "test");
+    assert.equal(init.headers["Content-Type"], "application/json");
     assert.equal(init.cache, "no-store");
     assert.equal(init.redirect, "error");
     return result();
@@ -188,7 +195,26 @@ for (const [response, code] of [
   [() => Response.json({ code: "FORBIDDEN_INSUFFICIENT_PERMISSIONS" }, { status: 403 }), "permission"],
   [() => Response.json({ code: "UNSUPPORTED_CONNECTOR" }, { status: 400 }), "connector"],
   [() => new Response(null, { status: 404 }), "missing"],
-  [() => new Response(null, { status: 422 }), "invalid"],
+  [() => new Response(null, { status: 422 }), "badRequest"],
+  [
+    () =>
+      Response.json(
+        { code: 400, codeDescription: "BALANCE_INVALID_REQUEST", message: "private" },
+        { status: 400 },
+      ),
+    "bankRejected",
+  ],
+  [() => Response.json({ code: 400, codeDescription: "INVALID_PARAMETERS" }, { status: 400 }), "parameters"],
+  [
+    () =>
+      Response.json(
+        { code: 400, codeDescription: "CLIENT_PLAN_REAL_CONNECTORS_NOT_ALLOWED" },
+        { status: 400 },
+      ),
+    "plan",
+  ],
+  [() => Response.json({ code: 403, codeDescription: "BALANCE_CONSENT_ERROR" }, { status: 403 }), "consent"],
+  [() => Response.json({ code: 400, codeDescription: "UNRECOGNIZED" }, { status: 400 }), "badRequest"],
   [() => new Response(null, { status: 403 }), "denied"],
 ]) {
   await age(1500);
@@ -208,6 +234,12 @@ const beforeRetry = liveCalls;
 await sync(live, realTimeMock, "auto");
 assert.equal(liveCalls, beforeRetry + 1);
 assert.equal((await status(live)).liveResult, "denied");
+await age(60);
+await sql("update inter_feed set live_result='invalid' where member_id=$1", [live.member]);
+result = () => Response.json({ code: 400, codeDescription: "BALANCE_INVALID_REQUEST" }, { status: 400 });
+await sync(live, realTimeMock, "auto");
+assert.equal(liveCalls, beforeRetry + 2);
+assert.equal((await status(live)).liveResult, "bankRejected");
 const blocked = liveCalls;
 await age(1500);
 stamp = new Date();
@@ -216,6 +248,20 @@ await sync(live, realTimeMock, "auto");
 assert.equal(liveCalls, blocked);
 assert.equal((await status(live)).balance, 80000);
 assert.equal((await currentBalance(live)).bankAt, null);
+assert.equal((await loadBook(liveScope)).entries.length, original.entries.length + 1);
+await age(1500);
+connector = { isOpenFinance: false };
+const beforeProxy = await sync(live, realTimeMock);
+assert.equal(beforeProxy.passportOnly, true);
+assert.equal(liveCalls, blocked);
+assert.equal((await status(live)).liveResult, "indirect");
+connector = { isOpenFinance: true };
+stamp = new Date(stamp.getTime() + 100);
+const onReturn = await sync(live, realTimeMock, "passport");
+assert.equal(onReturn.passportOnly, true);
+assert.equal(onReturn.passportChanged, true);
+assert.equal((await sync(live, realTimeMock, "passport")).passportChanged, false);
+assert.equal(liveCalls, blocked);
 assert.equal((await loadBook(liveScope)).entries.length, original.entries.length + 1);
 await age(1500);
 result = async () => {

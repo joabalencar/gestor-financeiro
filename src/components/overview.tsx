@@ -24,7 +24,7 @@ import { neutral, REFUND } from "@/lib/pocket";
 import { amount, shortMonth, dateBr, CategoryStamp, origin } from "./dashboard";
 import { Modal } from "./finance-forms";
 import { Spending, WealthChart } from "./overview-charts";
-import { interTime, type InterTimes } from "./inter-time";
+import { interTime, markPassportVisit, type InterTimes } from "./inter-time";
 
 export type InterBalance = InterTimes & { balance: number; last: string; warning: boolean; active: boolean };
 type Props = {
@@ -171,6 +171,19 @@ export function Overview({
               </button>
             )}
           </div>
+          {snapshot?.active && snapshot.liveResult && snapshot.liveResult !== "ok" && (
+            <div className="passport-help">
+              <span>Atualize o Inter no Passport e volte aqui para sincronizar.</span>
+              <a
+                href="https://passport.pluggy.ai/"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={markPassportVisit}
+              >
+                Abrir Passport <ArrowUpRight aria-hidden className="i" />
+              </a>
+            </div>
+          )}
         </div>
         <button className="block minor" onClick={openPocket}>
           <span className="art pig-art" />

@@ -100,46 +100,57 @@ export type LiveResult =
         | "consent"
         | "permission"
         | "missing"
-        | "invalid"
+        | "parameters"
+        | "bankRejected"
+        | "badRequest"
+        | "indirect"
         | "connector"
         | "plan"
         | "denied";
     };
 
+// Pluggy uses a numeric code and a stable codeDescription. Only persist known
+// categories. Messages and data may include private account details.
+function rejection(status: number, error: unknown): Exclude<LiveResult["state"], "ok"> {
+  const body = error as { code?: unknown; codeDescription?: unknown } | null;
+  const code = typeof body?.codeDescription === "string" ? body.codeDescription : body?.code;
+  if (status === 429 || code === "BALANCE_OPEN_FINANCE_RATE_LIMIT") return "limited";
+  switch (code) {
+    case "BALANCE_CONSENT_ERROR":
+      return "consent";
+    case "FORBIDDEN_INSUFFICIENT_PERMISSIONS":
+      return "permission";
+    case "CLIENT_PLAN_REAL_CONNECTORS_NOT_ALLOWED":
+      return "plan";
+    case "BALANCE_INVALID_REQUEST":
+      return "bankRejected";
+    case "INVALID_PARAMETERS":
+      return "parameters";
+    case "BALANCE_NOT_FOUND":
+    case "ACCOUNT_NOT_FOUND":
+      return "missing";
+    case "UNSUPPORTED_CONNECTOR":
+    case "OPEN_FINANCE_REQUIRED":
+    case "NOT_SUPPORTED":
+    case "UNSUPPORTED_OPERATION":
+      return "connector";
+  }
+  if (status === 404) return "missing";
+  if (status === 403) return "denied";
+  return [400, 405, 422].includes(status) ? "badRequest" : "unavailable";
+}
+
 async function liveBalance(id: string, apiKey: string, send: typeof fetch): Promise<LiveResult> {
   try {
     const res = await send("https://api.pluggy.ai/accounts/" + encodeURIComponent(id) + "/balance", {
       cache: "no-store",
-      headers: { "X-API-KEY": apiKey },
+      headers: { "X-API-KEY": apiKey, "Content-Type": "application/json", Accept: "application/json" },
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
     if (res.status !== 200) {
       const error = await res.json().catch(() => null);
-      const code = typeof error?.code === "string" ? error.code : "";
-      const state =
-        res.status === 429 || code === "BALANCE_OPEN_FINANCE_RATE_LIMIT"
-          ? "limited"
-          : code === "BALANCE_CONSENT_ERROR"
-            ? "consent"
-            : code === "FORBIDDEN_INSUFFICIENT_PERMISSIONS"
-              ? "permission"
-              : code === "CLIENT_PLAN_REAL_CONNECTORS_NOT_ALLOWED"
-                ? "plan"
-                : [
-                      "UNSUPPORTED_CONNECTOR",
-                      "OPEN_FINANCE_REQUIRED",
-                      "NOT_SUPPORTED",
-                      "UNSUPPORTED_OPERATION",
-                    ].includes(code)
-                  ? "connector"
-                  : res.status === 404
-                    ? "missing"
-                    : res.status === 403
-                      ? "denied"
-                      : [400, 405, 422].includes(res.status)
-                        ? "invalid"
-                        : "unavailable";
+      const state = rejection(res.status, error);
       // Do not log the response, URL, account identifier or credentials.
       console.info("[Inter] HTTP", res.status, state);
       return { state };
@@ -200,10 +211,12 @@ export async function downloadInter(
   if (!apiKey) throw new SyncError(invalid);
   // Passport's configured Item ID is the authorized connection. Connector names
   // can vary in Pluggy responses, so scope every subsequent request to that Item ID.
-  const item = await request<{ id?: string; status: string; lastUpdatedAt?: string }>(
-    "/items/" + encodeURIComponent(config.itemId),
-    apiKey,
-  );
+  const item = await request<{
+    id?: string;
+    status: string;
+    lastUpdatedAt?: string;
+    connector?: { isOpenFinance?: boolean };
+  }>("/items/" + encodeURIComponent(config.itemId), apiKey);
   if (item.id && item.id !== config.itemId) throw new SyncError(invalid);
   if (item.status !== "UPDATED")
     throw new SyncError(
@@ -247,7 +260,8 @@ export async function downloadInter(
       return {
         balance: Math.round(account.balance * 100),
         passportAt,
-        readLive: () => liveBalance(account.id, apiKey, send),
+        readLive:
+          item.connector?.isOpenFinance === false ? null : () => liveBalance(account.id, apiKey, send),
         account: digest(account.id),
         rows: [...records.values()].sort((a, b) => a.occurredOn.localeCompare(b.occurredOn)),
       };

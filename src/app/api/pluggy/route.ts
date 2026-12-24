@@ -19,8 +19,8 @@ async function handle(req: Request) {
       const body = await readJson(req);
       if (body instanceof Response) return body;
       const { action, since, share, remote, category } = (body ?? {}) as Record<string, unknown>;
-      if (action === "auto" || action === "refresh") {
-        const result = await sync(c, fetch, action === "auto" ? "auto" : "manual");
+      if (action === "auto" || action === "refresh" || action === "passport") {
+        const result = await sync(c, fetch, action === "refresh" ? "manual" : action);
         return json({ ...result, ...(await currentBalance(c)) });
       }
       if (action === "pause") await configure(c, "", false, false);
@@ -29,7 +29,7 @@ async function handle(req: Request) {
         await sync(c);
       } else if (action === "sync") {
         const result = await sync(c);
-        return json({ ...(await status(c)), limitedByApp: "limitedByApp" in result && result.limitedByApp });
+        return json({ ...result, ...(await status(c)) });
       } else if (
         (action === "include" || action === "ignore") &&
         typeof remote === "string" &&

@@ -83,4 +83,6 @@ A primeira consulta lê os lançamentos efetivados a partir da data selecionada.
 
 O modo privado é o padrão. Apenas o perfil vinculado vê o extrato no painel, que mostra até 200 linhas. Os registros privados ficam no banco do projeto e fora do backup familiar. Para enviar novos lançamentos à planilha compartilhada, confirme antes que seu plano permite esse uso. Pausar interrompe novas consultas e permite alterar o modo. Registros privados já recebidos permanecem privados. A restauração ou limpeza da planilha pausa a integração e não remove o extrato pessoal. Para revogar o acesso, desmarque a conexão no Passport e remova as variáveis do projeto.
 
+Quando o conector se identifica como incompatível com Open Finance, o Gestor lê os dados disponíveis no Passport sem gastar cota tentando consultar o banco diretamente. A aba Inter informa a razão, quando conhecida. O botão **Abrir Passport** leva à página oficial sem transmitir dados da conta no endereço. Se atualizar a conexão Inter lá e voltar ao Gestor na mesma aba em até 30 minutos, o app consulta o Passport novamente, sem esperar o intervalo de cinco minutos. Se a atualização ainda estiver em andamento, o botão **Atualizar** permite conferir depois.
+
 Teste com dados simulados e banco em memória pelo comando `node scripts/check-pluggy.mjs`.
