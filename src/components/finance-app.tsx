@@ -33,6 +33,7 @@ import { BankImport, type BankTab } from "./bank-import";
 import { HouseholdGate } from "./household-gate";
 import { Logo, monthNames } from "./dashboard";
 import { Overview, type InterBalance } from "./overview";
+import { interMessage, interNotice } from "./inter-time";
 import { Spending, WealthChart } from "./overview-charts";
 import { reserveDelta } from "@/lib/reserve";
 import { useAppearance } from "./use-appearance";
@@ -183,13 +184,55 @@ export function FinanceApp() {
   const [bank, setBank] = useState(false);
   const [backup, setBackup] = useState<File | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const reload = () => setVersion((i) => i + 1);
+  const reload = useCallback(() => setVersion((i) => i + 1), [setVersion]);
+  const bankRequest = useRef<AbortController | null>(null);
+  const lastAuto = useRef(0);
+  const [refreshingInter, setRefreshingInter] = useState(false);
+  const refreshInter = useCallback(
+    async (auto = false) => {
+      if (bankRequest.current || lock.current) return;
+      if (auto) {
+        if (document.visibilityState !== "visible" || Date.now() - lastAuto.current < 60_000) return;
+        lastAuto.current = Date.now();
+      }
+      const controller = new AbortController();
+      bankRequest.current = controller;
+      setRefreshingInter(true);
+      try {
+        const res = await fetch("/api/pluggy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: auto ? "auto" : "refresh" }),
+          signal: controller.signal,
+        });
+        const next = await res.json();
+        if (!res.ok) throw Error(next.error || "Não foi possível consultar o Inter.");
+        if (!auto && !controller.signal.aborted) {
+          toast(next.inactive ? "Consulte a conexão do Inter." : interNotice(next) || interMessage(next));
+        }
+        if (!controller.signal.aborted && !next.skipped) reload();
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          if (!auto) toast.error(err instanceof Error ? err.message : "Falha ao atualizar o saldo.");
+          reload();
+        }
+      } finally {
+        if (bankRequest.current === controller) {
+          bankRequest.current = null;
+          setRefreshingInter(false);
+        }
+      }
+    },
+    [reload],
+  );
   const close = useCallback(() => {
     setDialog(null);
     setChosen(null);
     setBackup(null);
-  }, []);
+  }, [setDialog, setChosen, setBackup]);
   const signOut = useCallback(() => {
+    bankRequest.current?.abort();
+    lastAuto.current = 0;
     clearCachedBook();
     setLogin(true);
     setBook(null);
@@ -200,7 +243,7 @@ export function FinanceApp() {
     setPage("home");
     setPeriod(currentMonthKey());
     setBank(false);
-  }, [close]);
+  }, [close, setLogin, setBook, setHome, setBankBalance, setFilters, setPage, setPeriod, setBank]);
   useEffect(() => {
     if (login) return;
     const controller = new AbortController();
@@ -233,9 +276,18 @@ export function FinanceApp() {
               Number.isSafeInteger(feed.balance) &&
               typeof feed.last === "string" &&
               Number.isFinite(Date.parse(feed.last))
-              ? { balance: feed.balance, last: feed.last, active: !!feed.active, warning: !!feed.warning }
+              ? {
+                  balance: feed.balance,
+                  last: feed.last,
+                  active: !!feed.active,
+                  warning: !!feed.warning,
+                  bankAt: feed.bankAt,
+                  passportAt: feed.passportAt,
+                  liveResult: feed.liveResult,
+                }
               : null,
           );
+          if (who?.code && feed?.ready && feed.active && feed.checkDue) void refreshInter(true);
         }
       } catch {
         if (!signal.aborted) {
@@ -246,7 +298,7 @@ export function FinanceApp() {
     }
     void open();
     return () => controller.abort();
-  }, [version, login, signOut]);
+  }, [version, login, signOut, refreshInter]);
   useEffect(() => {
     function sync() {
       if (!login && !dialog && !bank && !lock.current) reload();
@@ -262,7 +314,7 @@ export function FinanceApp() {
       document.removeEventListener("visibilitychange", refreshVisible);
       window.clearInterval(timer);
     };
-  }, [login, dialog, bank]);
+  }, [login, dialog, bank, reload]);
   const mutate: Mutation = async (path, method, body, message, newPeriod) => {
     if (lock.current) return false;
     lock.current = true;
@@ -657,6 +709,8 @@ export function FinanceApp() {
             summary={g}
             hidden={hidden}
             bank={bankBalance}
+            refreshingInter={refreshingInter}
+            refreshInter={() => void refreshInter()}
             key={period}
             months={months}
             budgets={budgets}

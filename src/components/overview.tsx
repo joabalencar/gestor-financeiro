@@ -24,14 +24,17 @@ import { neutral, REFUND } from "@/lib/pocket";
 import { amount, shortMonth, dateBr, CategoryStamp, origin } from "./dashboard";
 import { Modal } from "./finance-forms";
 import { Spending, WealthChart } from "./overview-charts";
+import { interTime, type InterTimes } from "./inter-time";
 
-export type InterBalance = { balance: number; last: string; warning: boolean; active: boolean };
+export type InterBalance = InterTimes & { balance: number; last: string; warning: boolean; active: boolean };
 type Props = {
   period: string;
   entries: FinanceEntry[];
   moves: SavedMove[];
   summary: Summary;
   bank: InterBalance | null;
+  refreshingInter: boolean;
+  refreshInter: () => void;
   hidden: boolean;
   budgets: Record<string, number>;
   months: number;
@@ -49,22 +52,14 @@ function dueWhen(day: string, today: string) {
   const delta = Math.round((Date.parse(day) - Date.parse(today)) / 86400000);
   return delta < 0 ? "Em atraso" : delta === 0 ? "Hoje" : delta === 1 ? "Amanhã" : "Em " + delta + " dias";
 }
-function queried(last: string, today: string) {
-  const date = new Date(last);
-  const day = todayIso(date);
-  const time = date.toLocaleTimeString("pt-BR", {
-    timeZone: "America/Sao_Paulo",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  return (day === today ? "Consulta às " : dateBr(day) + " às ") + time;
-}
 export function Overview({
   period,
   entries,
   moves,
   summary: g,
   bank,
+  refreshingInter,
+  refreshInter,
   hidden,
   budgets,
   months,
@@ -130,28 +125,52 @@ export function Overview({
             <small>{!hidden && account < 0 ? "− " : ""}R$</small>
             {hidden ? "••••" : formatBrl(Math.abs(account)).slice(2).trim()}
           </button>
-          <button className="refreshed" onClick={bankDetail}>
-            {snapshot ? (
-              <>
-                {warn ? <TriangleAlert className="i" /> : <CheckCircle2 className="i" />}
-                {!snapshot.active ? "Pausada · " : snapshot.warning ? "Revisar · " : ""}
-                {queried(snapshot.last, today)}
-                <RefreshCw className="i" />
-              </>
-            ) : (
-              <>
-                <Clock3 className="i" />
-                {all
-                  ? "Todos os períodos"
-                  : current
-                    ? "Saldo calculado"
-                    : period < today.slice(0, 7)
-                      ? "Fechamento do mês"
-                      : "Lançamentos efetuados"}
-                <ChevronRight className="i" />
-              </>
+          <div className="balance-actions">
+            <button className="refreshed" onClick={bankDetail}>
+              {snapshot ? (
+                <>
+                  {warn ? (
+                    <TriangleAlert className="i" />
+                  ) : snapshot.bankAt && snapshot.liveResult === "ok" ? (
+                    <CheckCircle2 className="i" />
+                  ) : (
+                    <Clock3 className="i" />
+                  )}
+                  {!snapshot.active ? "Pausada · " : snapshot.warning ? "Revisar · " : ""}
+                  {snapshot.bankAt
+                    ? "Inter · " + interTime(snapshot.bankAt)
+                    : snapshot.passportAt
+                      ? "Passport · " + interTime(snapshot.passportAt)
+                      : "Consulta · " + interTime(snapshot.last)}
+                  <ChevronRight className="i" />
+                </>
+              ) : (
+                <>
+                  <Clock3 className="i" />
+                  {all
+                    ? "Todos os períodos"
+                    : current
+                      ? "Saldo calculado"
+                      : period < today.slice(0, 7)
+                        ? "Fechamento do mês"
+                        : "Lançamentos efetuados"}
+                  <ChevronRight className="i" />
+                </>
+              )}
+            </button>
+            {snapshot?.active && (
+              <button
+                className="inter-refresh"
+                disabled={refreshingInter}
+                aria-label="Atualizar saldo e extrato do Inter"
+                aria-busy={refreshingInter}
+                onClick={refreshInter}
+              >
+                <RefreshCw className={refreshingInter ? "i animate-spin" : "i"} />
+                {refreshingInter ? "Consultando" : "Atualizar"}
+              </button>
             )}
-          </button>
+          </div>
         </div>
         <button className="block minor" onClick={openPocket}>
           <span className="art pig-art" />

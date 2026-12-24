@@ -290,6 +290,34 @@ html.dark {
   margin-left: 2px;
   width: 13px;
 }
+.gf-app .gf-overview .balance-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  justify-content: space-between;
+}
+.gf-app .gf-overview .balance-actions .refreshed {
+  align-self: center;
+  margin-block: 0;
+  text-align: left;
+}
+.gf-app .gf-overview .inter-refresh {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 11px;
+  color: white;
+  border-radius: 12px;
+  border: 1px solid #ffffff48;
+  background: #ffffff18;
+  font-size: 12px;
+  font-weight: 580;
+}
+.gf-app .gf-overview .inter-refresh:hover { background: #ffffff2b }
+.gf-app .gf-overview .inter-refresh .i { width: 14px; height: 14px }
+.gf-app .gf-overview .inter-refresh:disabled { opacity: .82 }
 .gf-app .gf-overview .minor {
   flex-direction: column;
   align-items: stretch;

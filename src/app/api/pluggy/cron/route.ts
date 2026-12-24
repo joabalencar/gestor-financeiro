@@ -12,7 +12,7 @@ export async function GET(req: Request) {
   const config = credentials();
   if (!config) return new Response(null, { status: 204 });
   try {
-    await sync(config);
+    await sync(config, fetch, "daily");
     return new Response(null, { status: 204 });
   } catch {
     return new Response(null, { status: 503 });

@@ -19,12 +19,18 @@ async function handle(req: Request) {
       const body = await readJson(req);
       if (body instanceof Response) return body;
       const { action, since, share, remote, category } = (body ?? {}) as Record<string, unknown>;
+      if (action === "auto" || action === "refresh") {
+        const result = await sync(c, fetch, action === "auto" ? "auto" : "manual");
+        return json({ ...result, ...(await currentBalance(c)) });
+      }
       if (action === "pause") await configure(c, "", false, false);
       else if (action === "start" && typeof since === "string") {
         await configure(c, since, share === true, true);
         await sync(c);
-      } else if (action === "sync") await sync(c);
-      else if (
+      } else if (action === "sync") {
+        const result = await sync(c);
+        return json({ ...(await status(c)), limitedByApp: "limitedByApp" in result && result.limitedByApp });
+      } else if (
         (action === "include" || action === "ignore") &&
         typeof remote === "string" &&
         typeof category === "string"

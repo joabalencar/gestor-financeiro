@@ -6,6 +6,7 @@ import { todayIso } from "@/lib/months";
 import { formatBrl } from "@/lib/money";
 import { categoriesFor } from "@/lib/categories";
 import { toast } from "sonner";
+import { interMessage, interNotice, interTime, type InterTimes } from "./inter-time";
 
 type Row = {
   remote: string;
@@ -16,7 +17,7 @@ type Row = {
   category: string;
   state: "private" | "published" | "ignored" | "review";
 };
-type Info = {
+type Info = InterTimes & {
   ready: boolean;
   active?: boolean;
   member?: string;
@@ -79,13 +80,15 @@ export function InterPanel({ reload, hidden = false }: { reload: () => void; hid
       setInfo(next);
       setShare(false);
       reload();
-      toast.success(
-        action === "pause"
-          ? "Sincronização pausada."
-          : action === "include" || action === "ignore"
-            ? "Revisão salva."
-            : "Consulta concluída.",
-      );
+      if (action === "sync" || action === "start") toast(interNotice(next) || interMessage(next));
+      else
+        toast.success(
+          action === "pause"
+            ? "Sincronização pausada."
+            : action === "include" || action === "ignore"
+              ? "Revisão salva."
+              : "Consulta concluída.",
+        );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Verifique a conexão.");
       reload();
@@ -121,7 +124,7 @@ export function InterPanel({ reload, hidden = false }: { reload: () => void; hid
         <div className="flex items-center justify-between gap-2">
           <strong className="text-base text-orange-950">Inter · Conta corrente</strong>
           <span className="text-xs font-medium">
-            {info?.active ? "Diária" : info?.ready ? "Pausada" : "Configuração"}
+            {info?.active ? "Automática" : info?.ready ? "Pausada" : "Configuração"}
           </span>
         </div>
         {info?.last && (
@@ -133,12 +136,25 @@ export function InterPanel({ reload, hidden = false }: { reload: () => void; hid
                   : formatBrl(info.balance)
                 : "Saldo indisponível"}
             </div>
-            <p className="text-xs">Saldo do Inter na última consulta, sem o Porquinho</p>
+            <p className="text-xs">
+              {info.bankAt ? "Saldo informado pelo Inter · " + interTime(info.bankAt) : "Saldo do Passport"}
+              {" · sem o Porquinho"}
+            </p>
+            <p className="mt-2 text-xs font-medium">
+              {info.passportAt
+                ? "Conexão atualizada no Passport · " + interTime(info.passportAt)
+                : "Horário da atualização no Passport indisponível"}
+            </p>
             <p className="mt-1 text-xs">
-              Última consulta em{" "}
+              Extrato consultado em{" "}
               {new Date(info.last).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} · desde{" "}
               {info.since?.split("-").reverse().join("/")}
             </p>
+            {info.active && interNotice(info) && (
+              <p className="mt-2 text-xs font-medium" role="status">
+                {interNotice(info)}
+              </p>
+            )}
           </>
         )}
       </div>
@@ -232,8 +248,9 @@ export function InterPanel({ reload, hidden = false }: { reload: () => void; hid
             </>
           )}
           <p className="text-xs text-slate-500">
-            Consulta diária por volta das 8h de Brasília. A atualização depende da disponibilidade dos dados
-            no Passport. Use Pausar para mudar o modo.
+            Verificamos o Passport ao abrir o app e por volta das 8h de Brasília. O saldo pode chegar antes
+            dos lançamentos. Até 6 consultas diretas por dia, com intervalo mínimo de 2 minutos. Use Pausar
+            para mudar o modo.
           </p>
           {info.list && (
             <div className="max-h-[36dvh] min-w-0 overflow-y-auto rounded-xl border">

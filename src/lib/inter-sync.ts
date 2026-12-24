@@ -3,7 +3,7 @@ import { todayIso, validDate } from "./months";
 import { importMovements } from "./bank";
 import { loadBook } from "./ledger";
 import { reconcile } from "./reconcile";
-import { type BankMovement, type Config, downloadInter, SyncError } from "./pluggy";
+import { type BankMovement, type Config, type LiveResult, downloadInter, SyncError } from "./pluggy";
 import { ACCOUNT, flow, PIG, pocketDelta } from "./pocket";
 import { categoriesFor } from "./categories";
 
@@ -19,6 +19,13 @@ type Feed = {
   balance: string | null;
   account: string | null;
   warning: string | null;
+  passport_at: Date | null;
+  checked_at: Date | null;
+  bank_at: Date | null;
+  bank_amount: string | null;
+  live_attempt: Date | null;
+  live_count: number;
+  live_result: LiveResult["state"] | null;
 };
 type Saved = { payload: BankMovement; state: "private" | "published" | "ignored" | "review" };
 type Scope = { owner: string; stage: string; name: string; simulated: boolean; source: "Inter" };
@@ -36,8 +43,9 @@ export async function target(member: string): Promise<Scope> {
     source: "Inter",
   };
 }
-const feedQuery =
-  "select active,share,source,since_date::text as since,last_sync as last,revision,balance,account_hash as account,warning from inter_feed where member_id=$1";
+const columns = `active,share,source,since_date::text as since,last_sync as last,revision,balance,
+  account_hash as account,warning,passport_at,checked_at,bank_at,bank_amount,live_attempt,live_count,live_result`;
+const feedQuery = `select ${columns} from inter_feed where member_id=$1`;
 async function readFeed(member: string) {
   const [f] = await sql<Feed>(feedQuery, [member]);
   return f;
@@ -48,10 +56,10 @@ async function feed(c: Config) {
   if (f.last || f.account) throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
   const [rebound] = await sql<Feed>(
     `update inter_feed
-     set source=$2,warning=null,revision=revision+1
+     set source=$2,warning=null,revision=revision+1,checked_at=null
      where member_id=$1 and source=$3 and last_sync is null and account_hash is null
        and not exists (select 1 from inter_transactions where member_id=$1)
-     returning active,share,source,since_date::text as since,last_sync as last,revision,balance,account_hash as account,warning`,
+     returning ${columns}`,
     [c.member, c.source, f.source],
   );
   if (rebound) return rebound;
@@ -59,10 +67,24 @@ async function feed(c: Config) {
   if (f?.source === c.source) return f;
   throw new SyncError("A conexão mudou. Confira o Item ID antes de sincronizar.");
 }
+// The date of a server check is never presented as the date of a bank update.
+function snapshot(f: Feed) {
+  const direct = f.bank_at && f.bank_amount !== null;
+  const value = direct ? f.bank_amount : f.balance;
+  return {
+    active: f.active,
+    balance: value === null ? null : Number(value),
+    last: f.last,
+    bankAt: direct ? f.bank_at : null,
+    passportAt: f.passport_at,
+    liveResult: f.live_result,
+    checkDue: f.active && (!f.checked_at || Date.now() - +f.checked_at >= 5 * 60_000),
+  };
+}
 export async function currentBalance(c: Config) {
   const f = await readFeed(c.member);
-  if (!f || f.source !== c.source || !f.last || f.balance === null) return { ready: true, balance: null };
-  return { ready: true, active: f.active, balance: Number(f.balance), last: f.last, warning: !!f.warning };
+  if (!f || f.source !== c.source) return { ready: true, balance: null };
+  return { ready: true, ...snapshot(f), warning: !!f.warning };
 }
 
 export async function status(c: Config) {
@@ -74,11 +96,9 @@ export async function status(c: Config) {
   );
   return {
     ready: true,
-    active: f.active,
+    ...snapshot(f),
     share: f.share,
     since: f.since,
-    last: f.last,
-    balance: f.balance === null ? null : Number(f.balance),
     warning: f.warning,
     list: list.map(({ payload: r, state }) => ({
       remote: r.remote,
@@ -137,9 +157,64 @@ export async function decide(c: Config, key: string, category: string, include: 
     );
   });
 }
-export async function sync(c: Config, send: typeof fetch = fetch) {
+type Trigger = "manual" | "auto" | "daily";
+const minute = 60_000;
+
+function liveBudget(f: Feed, trigger: Trigger) {
+  const previous = f.live_attempt;
+  if (!previous) return 1;
+  const count = todayIso(previous) === todayIso() ? f.live_count : 0;
+  if (count >= 6) return 0;
+  const elapsed = Date.now() - +previous;
+  if (f.live_result === "unsupported" && (trigger !== "manual" || elapsed < 24 * 60 * minute)) return 0;
+  if (f.live_result === "limited" && elapsed < 24 * 60 * minute) return 0;
+  const interval = trigger !== "manual" ? 360 : f.live_result === "ok" ? 2 : 15;
+  return elapsed >= interval * minute ? count + 1 : 0;
+}
+
+async function refreshBalance(c: Config, f: Feed, count: number, readLive: () => Promise<LiveResult>) {
+  // Atomically reserve one call across tabs and server instances. Never hold a
+  // database lock during network I/O. Ignore any result after a pause or rebind.
+  const [ticket] = await sql<{ attempt: Date }>(
+    `update inter_feed set live_attempt=date_trunc('milliseconds',now()),live_count=$4
+       where member_id=$1 and source=$2 and active and revision=$3
+       and live_attempt is not distinct from $5::timestamptz returning live_attempt as attempt`,
+    [c.member, c.source, f.revision + 1, count, f.live_attempt],
+  );
+  if (!ticket) return;
+  const result = await readLive();
+  const at = result.state === "ok" ? result.at : null;
+  const [saved] = await sql<{ live_result: string }>(
+    `update inter_feed set
+      live_result=case when $5='ok' and $6::timestamptz < bank_at then 'stale' else $5 end,
+      bank_at=case when $6::timestamptz >= coalesce(bank_at,'-infinity') then $6 else bank_at end,
+      bank_amount=case when $6::timestamptz >= coalesce(bank_at,'-infinity') then $7 else bank_amount end
+     where member_id=$1 and source=$2 and active and revision=$3 and live_attempt=$4
+     returning live_result`,
+    [
+      c.member,
+      c.source,
+      f.revision + 1,
+      ticket.attempt,
+      result.state,
+      at,
+      result.state === "ok" ? result.cents : null,
+    ],
+  );
+  if (saved) console.info("[Inter] Consulta de saldo:", saved.live_result);
+}
+
+export async function sync(c: Config, send: typeof fetch = fetch, trigger: Trigger = "manual") {
   const f = await feed(c);
   if (!f?.active) return { inactive: true };
+  if (trigger === "auto" && !snapshot(f).checkDue) return { skipped: true };
+  const [claim] = await sql(
+    `update inter_feed set checked_at=now() where member_id=$1 and active and source=$2 and revision=$3
+     and ($4::boolean or checked_at is null or checked_at <= now()-interval '5 minutes') returning revision`,
+    [c.member, c.source, f.revision, trigger !== "auto"],
+  );
+  if (!claim) return { skipped: true };
+  const budget = liveBudget(f, trigger);
   const scope = await target(c.member);
   const today = todayIso();
   const [opening] = f.share
@@ -157,10 +232,12 @@ export async function sync(c: Config, send: typeof fetch = fetch) {
       ? [f.since, todayIso(new Date(new Date(f.last).getTime() - 14 * 86400000))].sort()[1]
       : f.since;
   try {
-    const bank = await downloadInter(c, from, today, send);
+    const checkOnly = trigger === "auto" && !budget && !f.warning && f.last && Date.now() - +f.last < 3600000;
+    const bank = await downloadInter(c, from, today, send, checkOnly ? f.passport_at : null);
+    if (!bank) return { skipped: true };
     if (f.account && f.account !== bank.account)
       throw new SyncError("A conta recebida mudou. A sincronização foi interrompida.");
-    return await withBookLock(scope, async () => {
+    const saved = await withBookLock(scope, async () => {
       const live = await feed(c);
       if (!live?.active || live.revision !== f.revision) return { inactive: true };
       const book = live.share ? await loadBook(scope) : { entries: [] };
@@ -211,9 +288,13 @@ export async function sync(c: Config, send: typeof fetch = fetch) {
         );
       });
       const bankDelta = bank.rows.reduce((total, row) => total + flow(row) - pocketDelta(row), 0);
-      const automaticOpening = needsOpening
-        ? { start: f.since, end: today, opening: bank.balance - bankDelta }
-        : undefined;
+      // A direct read also updates Pluggy's cached balance. Do not infer an
+      // opening from that balance until the statement has caught up.
+      const caughtUp = !live.bank_at || (bank.passportAt && bank.passportAt >= live.bank_at);
+      const automaticOpening =
+        needsOpening && caughtUp
+          ? { start: f.since, end: today, opening: bank.balance - bankDelta }
+          : undefined;
       const result =
         batch.length || automaticOpening
           ? await importMovements(scope, batch, automaticOpening, PLUGGY_OPENING)
@@ -225,8 +306,16 @@ export async function sync(c: Config, send: typeof fetch = fetch) {
  select $1,x.payload->>'remote',(x.payload->>'occurredOn')::date,x.payload,x.state from jsonb_to_recordset($2::jsonb) as x(payload jsonb,state text)`,
           [c.member, JSON.stringify(save)],
         );
+      const newerSnapshot =
+        !!live.bank_at &&
+        (bank.passportAt
+          ? bank.passportAt > live.bank_at
+          : fresh.length > 0 || Date.now() - +live.bank_at > 24 * 60 * minute);
       await sql(
-        "update inter_feed set account_hash=$2,balance=$3,last_sync=now(),revision=revision+1,warning=$4 where member_id=$1",
+        `update inter_feed set account_hash=$2,balance=$3,last_sync=now(),revision=revision+1,warning=$4,
+         passport_at=$5,bank_at=case when $6 then null else bank_at end,
+         bank_amount=case when $6 then null else bank_amount end
+         where member_id=$1`,
         [
           c.member,
           bank.account,
@@ -234,10 +323,25 @@ export async function sync(c: Config, send: typeof fetch = fetch) {
           changed
             ? "O banco alterou lançamentos já recebidos. Confira o extrato antes de corrigir a planilha."
             : null,
+          bank.passportAt,
+          newerSnapshot,
         ],
       );
-      return { imported: result.imported, received: save.length, adjusted: result.adjusted };
+      return {
+        imported: result.imported,
+        received: save.length,
+        adjusted: result.adjusted,
+        limitedByApp: !budget && f.live_result === "ok",
+      };
     });
+    if (budget && !saved.inactive) {
+      // The statement has already committed. A missing optional balance must
+      // not erase it, replay entries, or report that the import failed.
+      await refreshBalance(c, f, budget, bank.readLive).catch(() => {
+        console.warn("[Inter] Falha ao registrar a consulta de saldo.");
+      });
+    }
+    return saved;
   } catch (err) {
     const message =
       err instanceof SyncError ? err.message : "Falha na sincronização. Tente novamente mais tarde.";

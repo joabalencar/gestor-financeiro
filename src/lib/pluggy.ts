@@ -82,11 +82,53 @@ function convert(t: Tx, account: string): BankMovement {
   if (!row) throw new SyncError(invalid);
   return { ...row, remote };
 }
+function timestamp(value: unknown) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && ms > 0 && ms <= Date.now() + 60_000 ? new Date(ms) : null;
+}
+
+// Separate from the statement snapshot. A live read can refresh the account
+// before the matching statement entries have arrived at Passport.
+export type LiveResult =
+  | { state: "ok"; at: Date; cents: number }
+  | { state: "limited" | "unsupported" | "unavailable" | "stale" };
+
+async function liveBalance(id: string, apiKey: string, send: typeof fetch): Promise<LiveResult> {
+  try {
+    const res = await send("https://api.pluggy.ai/accounts/" + encodeURIComponent(id) + "/balance", {
+      cache: "no-store",
+      headers: { "X-API-KEY": apiKey },
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.status === 429) return { state: "limited" };
+    if ([400, 403, 404, 405, 422].includes(res.status)) return { state: "unsupported" };
+    if (res.status !== 200) return { state: "unavailable" };
+    const data = await res.json();
+    const at = timestamp(data?.updateDateTime);
+    if (
+      !at ||
+      !Number.isFinite(data.balance) ||
+      data.currencyCode !== "BRL" ||
+      (data.accountId && data.accountId !== id)
+    )
+      return { state: "unavailable" };
+    const cents = Math.round(data.balance * 100);
+    if (!Number.isSafeInteger(cents)) return { state: "unavailable" };
+    if (Date.now() - at.getTime() > 15 * 60_000) return { state: "stale" };
+    return { state: "ok", at, cents };
+  } catch {
+    return { state: "unavailable" };
+  }
+}
+
 export async function downloadInter(
   config: Config,
   from: string,
   through: string,
   send: typeof fetch = fetch,
+  unchangedSince?: Date | null,
 ) {
   const signal = AbortSignal.timeout(30000);
   async function request<T>(path: string, apiKey?: string): Promise<T> {
@@ -106,7 +148,6 @@ export async function downloadInter(
       const resource = path.split("?")[0].replace(/^\/items\/[^/]+$/, "/items/:id");
       console.error("[Pluggy] request failed", { resource, status: res.status });
       throw new SyncError(
-
         [401, 403, 404].includes(res.status)
           ? "Confira as credenciais e a autorização do Inter no Pluggy Passport."
           : res.status === 429
@@ -120,14 +161,17 @@ export async function downloadInter(
   if (!apiKey) throw new SyncError(invalid);
   // Passport's configured Item ID is the authorized connection. Connector names
   // can vary in Pluggy responses, so scope every subsequent request to that Item ID.
-  const item = await request<{ status: string }>(
+  const item = await request<{ id?: string; status: string; lastUpdatedAt?: string }>(
     "/items/" + encodeURIComponent(config.itemId),
     apiKey,
   );
+  if (item.id && item.id !== config.itemId) throw new SyncError(invalid);
   if (item.status !== "UPDATED")
     throw new SyncError(
       "Conexão ainda não atualizada. Verifique o consentimento e o estado do Inter no Passport.",
     );
+  const passportAt = timestamp(item.lastUpdatedAt);
+  if (unchangedSince && passportAt && +passportAt === +unchangedSince) return null;
   const accounts = await request<{ results: Account[] }>(
     "/accounts?itemId=" + encodeURIComponent(config.itemId),
     apiKey,
@@ -139,7 +183,12 @@ export async function downloadInter(
       a.subtype === "CHECKING_ACCOUNT" &&
       (!a.itemId || a.itemId === config.itemId),
   );
-  if (bank.length !== 1 || !bank[0].id || !Number.isFinite(bank[0].balance))
+  if (
+    bank.length !== 1 ||
+    !/^[a-zA-Z0-9_-]+$/.test(bank[0].id || "") ||
+    !Number.isFinite(bank[0].balance) ||
+    !Number.isSafeInteger(Math.round(bank[0].balance * 100))
+  )
     throw new SyncError(
       "É necessária uma única conta corrente Inter em reais. Confira as contas autorizadas.",
     );
@@ -158,6 +207,8 @@ export async function downloadInter(
     if (!page.next)
       return {
         balance: Math.round(account.balance * 100),
+        passportAt,
+        readLive: () => liveBalance(account.id, apiKey, send),
         account: digest(account.id),
         rows: [...records.values()].sort((a, b) => a.occurredOn.localeCompare(b.occurredOn)),
       };

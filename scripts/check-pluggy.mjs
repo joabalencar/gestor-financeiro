@@ -10,7 +10,8 @@ for (const k of [
 ])
   delete process.env[k];
 process.env.npm_lifecycle_event = "build";
-const { sync, configure, status, target, decide } = await import("../src/lib/inter-sync.ts");
+const { sync, configure, status, target, decide, currentBalance } = await import("../src/lib/inter-sync.ts");
+const { sql } = await import("../src/lib/db.ts");
 const { createHousehold, readSession } = await import("../src/lib/household.ts");
 const { loadBook, clearBook } = await import("../src/lib/ledger.ts");
 const { summarize } = await import("../src/lib/reserve.ts");
@@ -54,6 +55,7 @@ const mock = async (uri, init) => {
         { id: "a", currencyCode: "BRL", balance: 800, subtype: "CHECKING_ACCOUNT", type: "BANK" },
       ],
     });
+  if (url.pathname === "/accounts/a/balance") return new Response(null, { status: 403 });
   assert.equal(url.pathname, "/v2/transactions");
   assert.equal(url.searchParams.get("accountId"), "a");
   return Response.json(
@@ -78,9 +80,7 @@ const openingMock = async (uri, init) => {
   const url = new URL(uri);
   if (url.pathname === "/accounts")
     return Response.json({
-      results: [
-        { id: "a", currencyCode: "BRL", balance: 900, subtype: "CHECKING_ACCOUNT", type: "BANK" },
-      ],
+      results: [{ id: "a", currencyCode: "BRL", balance: 900, subtype: "CHECKING_ACCOUNT", type: "BANK" }],
     });
   return mock(uri, init);
 };
@@ -91,7 +91,10 @@ assert.equal(summarize(opened.entries, [], "ALL").account, 90000);
 assert.equal(summarize(opened.entries, [], "ALL").income, 120000);
 assert.equal(opened.entries.filter((e) => e.description.includes("Inter (Pluggy)")).length, 1);
 assert.equal((await sync(openingConfig, openingMock)).adjusted, false);
-assert.equal((await loadBook(openingScope)).entries.filter((e) => e.description.includes("Inter (Pluggy)")).length, 1);
+assert.equal(
+  (await loadBook(openingScope)).entries.filter((e) => e.description.includes("Inter (Pluggy)")).length,
+  1,
+);
 
 await configure(c, day, true, true);
 await importMovements(scope, [
@@ -110,6 +113,112 @@ await assert.rejects(() => sync(c, async () => new Response(null, { status: 401 
 assert.ok((await status(c)).warning);
 await clearBook(scope);
 assert.ok((await sync(c, mock)).inactive);
+
+const live = { ...c, member: (await newSession()).memberId };
+const liveScope = await target(live.member);
+let liveCalls = 0;
+let traffic = 0;
+let stamp = new Date(Date.now() - 3_600_000);
+const direct = { balance: 0, currencyCode: "BRL", updateDateTime: new Date().toISOString() };
+let result = () => Response.json(direct);
+const realTimeMock = async (url, init) => {
+  traffic++;
+  const path = new URL(url).pathname;
+  if (path === "/items/test")
+    return Response.json({ status: "UPDATED", lastUpdatedAt: stamp.toISOString(), id: live.itemId });
+  if (path === "/accounts/a/balance") {
+    liveCalls++;
+    assert.equal(url, "https://api.pluggy.ai/accounts/a/balance");
+    assert.equal(init.headers["X-API-KEY"], "test");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.redirect, "error");
+    return result();
+  }
+  return mock(url, init);
+};
+const age = async (minutes, count = 1) =>
+  sql(
+    "update inter_feed set live_attempt=date_trunc('milliseconds',now()-($2::int * interval '1 minute')),live_count=$3,checked_at=null where member_id=$1",
+    [live.member, minutes, count],
+  );
+await configure(live, day, true, true);
+await Promise.all([sync(live, realTimeMock, "auto"), sync(live, realTimeMock, "auto")]);
+assert.equal(liveCalls, 1);
+const details = await currentBalance(live);
+assert.equal(details.balance, 0);
+assert.equal(details.liveResult, "ok");
+assert.equal(details.bankAt.toISOString(), direct.updateDateTime);
+assert.equal(details.passportAt.toISOString(), stamp.toISOString());
+assert.equal(JSON.stringify(details).includes("apiKey"), false);
+assert.equal((await currentBalance({ ...live, source: "other" })).balance, null);
+const original = await loadBook(liveScope);
+assert.equal(summarize(original.entries, [], "ALL").account, 80000);
+const prev = traffic;
+await sync(live, realTimeMock, "auto");
+assert.equal(traffic, prev);
+await sync(live, realTimeMock);
+assert.equal(liveCalls, 1);
+assert.deepEqual((await loadBook(liveScope)).entries, original.entries);
+await age(3);
+direct.balance = -23.45;
+direct.updateDateTime = new Date().toISOString();
+await sync(live, realTimeMock);
+assert.equal((await status(live)).balance, -2345);
+assert.equal(liveCalls, 2);
+assert.deepEqual((await loadBook(liveScope)).entries, original.entries);
+await sql(
+  "update inter_feed set live_count=6,live_attempt=date_trunc('milliseconds',now()) where member_id=$1",
+  [live.member],
+);
+assert.equal((await sync(live, realTimeMock)).limitedByApp, true);
+assert.equal(liveCalls, 2);
+for (const [response, code] of [
+  [() => Response.json({ ...direct, currencyCode: "USD" }), "unavailable"],
+  [() => Response.json({ ...direct, balance: "800" }), "unavailable"],
+  [() => Response.json({ ...direct, updateDateTime: "invalid" }), "unavailable"],
+  [() => Response.json({ ...direct, updateDateTime: stamp.toISOString() }), "stale"],
+  [
+    () => {
+      throw new Error("timeout");
+    },
+    "unavailable",
+  ],
+  [() => new Response(null, { status: 429 }), "limited"],
+  [() => new Response(null, { status: 403 }), "unsupported"],
+]) {
+  await age(1500);
+  result = response;
+  await sync(live, realTimeMock);
+  const current = await status(live);
+  assert.equal(current.liveResult, code);
+  assert.equal(current.balance, -2345);
+  assert.deepEqual((await loadBook(liveScope)).entries, original.entries);
+  const lastCount = liveCalls;
+  await sync(live, realTimeMock);
+  assert.equal(liveCalls, lastCount);
+}
+const blocked = liveCalls;
+await age(1500);
+stamp = new Date();
+rows.push(tx("6", 29, "Compra nova"));
+await sync(live, realTimeMock, "auto");
+assert.equal(liveCalls, blocked);
+assert.equal((await status(live)).balance, 80000);
+assert.equal((await currentBalance(live)).bankAt, null);
+assert.equal((await loadBook(liveScope)).entries.length, original.entries.length + 1);
+await age(1500);
+result = async () => {
+  await configure(live, day, false, false);
+  return Response.json(direct);
+};
+await sync(live, realTimeMock);
+assert.equal(liveCalls, blocked + 1);
+assert.equal((await status(live)).active, false);
+assert.equal((await status(live)).balance, 80000);
+const pausedTraffic = traffic;
+await sync(live, realTimeMock, "auto");
+assert.equal(traffic, pausedTraffic);
+console.log("Inter OK: saldo isolado, atualização automática, limites, conta, falhas e pausa concorrente.");
 console.log(
   "Pluggy OK: autenticação, privacidade, autorização, paginação, pendências, duplicatas, Porquinho e pausa.",
 );
