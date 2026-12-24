@@ -25,7 +25,7 @@ type Feed = {
   bank_amount: string | null;
   live_attempt: Date | null;
   live_count: number;
-  live_result: LiveResult["state"] | null;
+  live_result: LiveResult["state"] | "unsupported" | null;
 };
 type Saved = { payload: BankMovement; state: "private" | "published" | "ignored" | "review" };
 type Scope = { owner: string; stage: string; name: string; simulated: boolean; source: "Inter" };
@@ -166,7 +166,15 @@ function liveBudget(f: Feed, trigger: Trigger) {
   const count = todayIso(previous) === todayIso() ? f.live_count : 0;
   if (count >= 6) return 0;
   const elapsed = Date.now() - +previous;
-  if (f.live_result === "unsupported" && (trigger !== "manual" || elapsed < 24 * 60 * minute)) return 0;
+  // Older deployments grouped five unrelated responses under "unsupported".
+  // Permit one diagnostic retry. New responses never produce this legacy value.
+  if (f.live_result === "unsupported") return elapsed >= 15 * minute ? count + 1 : 0;
+  if (
+    f.live_result &&
+    ["consent", "permission", "missing", "invalid", "connector", "plan", "denied"].includes(f.live_result) &&
+    (trigger !== "manual" || elapsed < 24 * 60 * minute)
+  )
+    return 0;
   if (f.live_result === "limited" && elapsed < 24 * 60 * minute) return 0;
   const interval = trigger !== "manual" ? 360 : f.live_result === "ok" ? 2 : 15;
   return elapsed >= interval * minute ? count + 1 : 0;
@@ -176,7 +184,8 @@ async function refreshBalance(c: Config, f: Feed, count: number, readLive: () =>
   // Atomically reserve one call across tabs and server instances. Never hold a
   // database lock during network I/O. Ignore any result after a pause or rebind.
   const [ticket] = await sql<{ attempt: Date }>(
-    `update inter_feed set live_attempt=date_trunc('milliseconds',now()),live_count=$4
+    `update inter_feed set live_attempt=date_trunc('milliseconds',now()),live_count=$4,
+       live_result=case when live_result='unsupported' then 'unavailable' else live_result end
        where member_id=$1 and source=$2 and active and revision=$3
        and live_attempt is not distinct from $5::timestamptz returning live_attempt as attempt`,
     [c.member, c.source, f.revision + 1, count, f.live_attempt],

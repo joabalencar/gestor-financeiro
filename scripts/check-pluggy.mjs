@@ -184,7 +184,12 @@ for (const [response, code] of [
     "unavailable",
   ],
   [() => new Response(null, { status: 429 }), "limited"],
-  [() => new Response(null, { status: 403 }), "unsupported"],
+  [() => Response.json({ code: "BALANCE_CONSENT_ERROR" }, { status: 403 }), "consent"],
+  [() => Response.json({ code: "FORBIDDEN_INSUFFICIENT_PERMISSIONS" }, { status: 403 }), "permission"],
+  [() => Response.json({ code: "UNSUPPORTED_CONNECTOR" }, { status: 400 }), "connector"],
+  [() => new Response(null, { status: 404 }), "missing"],
+  [() => new Response(null, { status: 422 }), "invalid"],
+  [() => new Response(null, { status: 403 }), "denied"],
 ]) {
   await age(1500);
   result = response;
@@ -197,6 +202,12 @@ for (const [response, code] of [
   await sync(live, realTimeMock);
   assert.equal(liveCalls, lastCount);
 }
+await age(60);
+await sql("update inter_feed set live_result='unsupported' where member_id=$1", [live.member]);
+const beforeRetry = liveCalls;
+await sync(live, realTimeMock, "auto");
+assert.equal(liveCalls, beforeRetry + 1);
+assert.equal((await status(live)).liveResult, "denied");
 const blocked = liveCalls;
 await age(1500);
 stamp = new Date();

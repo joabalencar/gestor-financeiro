@@ -92,7 +92,19 @@ function timestamp(value: unknown) {
 // before the matching statement entries have arrived at Passport.
 export type LiveResult =
   | { state: "ok"; at: Date; cents: number }
-  | { state: "limited" | "unsupported" | "unavailable" | "stale" };
+  | {
+      state:
+        | "limited"
+        | "unavailable"
+        | "stale"
+        | "consent"
+        | "permission"
+        | "missing"
+        | "invalid"
+        | "connector"
+        | "plan"
+        | "denied";
+    };
 
 async function liveBalance(id: string, apiKey: string, send: typeof fetch): Promise<LiveResult> {
   try {
@@ -102,9 +114,36 @@ async function liveBalance(id: string, apiKey: string, send: typeof fetch): Prom
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
-    if (res.status === 429) return { state: "limited" };
-    if ([400, 403, 404, 405, 422].includes(res.status)) return { state: "unsupported" };
-    if (res.status !== 200) return { state: "unavailable" };
+    if (res.status !== 200) {
+      const error = await res.json().catch(() => null);
+      const code = typeof error?.code === "string" ? error.code : "";
+      const state =
+        res.status === 429 || code === "BALANCE_OPEN_FINANCE_RATE_LIMIT"
+          ? "limited"
+          : code === "BALANCE_CONSENT_ERROR"
+            ? "consent"
+            : code === "FORBIDDEN_INSUFFICIENT_PERMISSIONS"
+              ? "permission"
+              : code === "CLIENT_PLAN_REAL_CONNECTORS_NOT_ALLOWED"
+                ? "plan"
+                : [
+                      "UNSUPPORTED_CONNECTOR",
+                      "OPEN_FINANCE_REQUIRED",
+                      "NOT_SUPPORTED",
+                      "UNSUPPORTED_OPERATION",
+                    ].includes(code)
+                  ? "connector"
+                  : res.status === 404
+                    ? "missing"
+                    : res.status === 403
+                      ? "denied"
+                      : [400, 405, 422].includes(res.status)
+                        ? "invalid"
+                        : "unavailable";
+      // Do not log the response, URL, account identifier or credentials.
+      console.info("[Inter] HTTP", res.status, state);
+      return { state };
+    }
     const data = await res.json();
     const at = timestamp(data?.updateDateTime);
     if (
